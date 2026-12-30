@@ -35,14 +35,14 @@ cp kernel/config linux/.config
 docker build -f kernel/Dockerfile -t cloudkey-kernel-build .
 docker run --rm --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$(pwd)/linux,dst=/work" cloudkey-kernel-build \
-  sh -c 'make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig && make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image modules dtbs'
+  sh -c 'make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig && make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image modules qcom/msm8953-ubiquiti-uck-g2-plus.dtb'
 ``` Assemble and review the DT and matching boot image for your own device; the recipe and kernel/DT rebuild have not yet been validated on a clean checkout.
 
 For the UBI bootstrap Dockerfile, supply your own ARM64 static BusyBox as `boot/busybox` and your own public SSH key as `boot/authorized_keys`; neither is included. The device currently needs separately acquired Venus and Bluetooth firmware. **No firmware, prebuilt images, backups, credentials, logs or test outputs are included.** Obtain firmware only where you have the right to use it.
 
 ## Encoding
 
-The `power/` loaders and the guarded encoder service in `kernel/venus/` are pinned to the tested device's kernel and boot image and is provided as a reference, not a generic installer. `cloudkey-encode INPUT OUTPUT [BITRATE]` pads video to 128-pixel width and 32-pixel height alignment, encodes H.264 using Venus and omits audio. It does not overwrite output. Padding changes the encoded dimensions. Without padding, the tested FFmpeg 7.1.6 can crash on e.g. 1080-line input.
+The `power/` loaders and the guarded encoder service in `kernel/venus/` are pinned to the tested device's kernel and boot image and is provided as a reference, not a generic installer. After configuring the service, install the helper with `install -m 0755 kernel/venus/cloudkey-encode /usr/local/bin/cloudkey-encode`. `cloudkey-encode INPUT OUTPUT [BITRATE]` pads video to 128-pixel width and 32-pixel height alignment, encodes H.264 using Venus and omits audio. It does not overwrite output. Padding changes the encoded dimensions. Without padding, the tested FFmpeg 7.1.6 can crash on e.g. 1080-line input.
 
 Short synthetic tests: 1920x1088 ~64 fps; 2560x1440 ~37 fps; 3840x2176 ~27.5 fps. All decoded correctly. These are not sustained or camera benchmarks. The encoder is experimental, DMA-BUF zero-copy is untested, and firmware/IOMMU compatibility and recovery are board-dependent.
 
