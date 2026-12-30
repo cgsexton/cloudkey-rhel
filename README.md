@@ -1,5 +1,7 @@
 # Cloud Key Gen2 Plus: UBI 9 and Linux
 
+This entire repository is mostly a personal fight to make use of hardware sitting unused in my utility closet. I used codex for much of the work, steering it as necessary to achieve my goals. A new, supported kernel and distro, screen support, encoding support via Adreno and Venus, as well as enabling bluetooth. I explored existing work and it didn't satisfy what I wanted out of the hardware. In the two other ports/repos I tested, neither handled the power work to enable all 8 cores and didn't handle things like shutdown, GPU, encoders, etc. The GPIOs for power are still a little questionable - none of the existing ports handle it, but this does via a custom shutdown routine that does just enough to tell the GPIOs what they need for a full power off. I added a rudimentary OLED display that displays basic statistics, two screens, shutting off for 5 seconds after. The original recovery path is left untouched, so in case of emergency, just reflash it. 
+
 Source for an experimental Ubiquiti Cloud Key Gen2 Plus (APQ8053/MSM8953) port: UBI 9 userspace, OLED dashboard, CPU scaling, Bluetooth, Adreno accounting and Venus H.264. This is **not a turnkey installer**: a clean-device build and install have not yet been verified. Keep a complete boot and data backup and a working vendor recovery.
 
 ## Source
