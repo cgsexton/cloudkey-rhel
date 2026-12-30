@@ -1100,8 +1100,15 @@ diff --git a/arch/arm64/boot/dts/qcom/msm8953-ubiquiti-uck-g2-plus.dts b/arch/ar
 new file mode 100644
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/msm8953-ubiquiti-uck-g2-plus.dts
-@@ -0,0 +1,497 @@
-+// SPDX-License-Identifier: BSD-3-Clause
+@@ -0,0 +1,504 @@
++// SPDX-License-Identifier: GPL-2.0-only AND BSD-3-Clause
++/*
++ * Portions based on GPL-2.0-only vendor device trees:
++ * Copyright (c) 2016-2017, The Linux Foundation. All rights reserved.
++ * Copyright (c) 2015-2016, The Linux Foundation. All rights reserved.
++ * The intermediate board port identifies BSD-3-Clause; its terms and
++ * attribution are retained. See THIRD_PARTY.md for source provenance.
++ */
 +/*
 + * Ubiquiti UniFi Cloud Key Gen2 Plus (UCK-G2-PLUS).
 + *

@@ -28,7 +28,7 @@ done
 )
 ```
 
- `kernel/Dockerfile` supplies the cross-build tools; `kernel/config` is the reference config. To try a clean build, copy `kernel/venus/msm8953-venus-research.dtsi` into `linux/arch/arm64/boot/dts/qcom/`, include it from `msm8953-ubiquiti-uck-g2-plus.dts`, and set the Venus node to `status = "okay"` after reviewing the reservation. Then:
+`kernel/Dockerfile` supplies the cross-build tools; `kernel/config` is the reference config. To try a clean build, copy `kernel/venus/msm8953-venus-research.dtsi` into `linux/arch/arm64/boot/dts/qcom/`, include it from `msm8953-ubiquiti-uck-g2-plus.dts`, and set the Venus node to `status = "okay"` after reviewing the reservation. Then:
 
 ```sh
 cp kernel/config linux/.config
@@ -36,19 +36,28 @@ docker build -f kernel/Dockerfile -t cloudkey-kernel-build .
 docker run --rm --user "$(id -u):$(id -g)" \
   --mount "type=bind,src=$(pwd)/linux,dst=/work" cloudkey-kernel-build \
   sh -c 'make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig && make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image modules qcom/msm8953-ubiquiti-uck-g2-plus.dtb'
-``` Assemble and review the DT and matching boot image for your own device; the recipe and kernel/DT rebuild have not yet been validated on a clean checkout.
+```
+
+Assemble and review the DT and matching boot image for your own device; the recipe and kernel/DT rebuild have not yet been validated on a clean checkout.
 
 For the UBI bootstrap Dockerfile, supply your own ARM64 static BusyBox as `boot/busybox` and your own public SSH key as `boot/authorized_keys`; neither is included. The device currently needs separately acquired Venus and Bluetooth firmware. **No firmware, prebuilt images, backups, credentials, logs or test outputs are included.** Obtain firmware only where you have the right to use it.
 
 ## Encoding
 
-The `power/` loaders and the guarded encoder service in `kernel/venus/` are pinned to the tested device's kernel and boot image and is provided as a reference, not a generic installer. After configuring the service, install the helper with `install -m 0755 kernel/venus/cloudkey-encode /usr/local/bin/cloudkey-encode`. `cloudkey-encode INPUT OUTPUT [BITRATE]` pads video to 128-pixel width and 32-pixel height alignment, encodes H.264 using Venus and omits audio. It does not overwrite output. Padding changes the encoded dimensions. Without padding, the tested FFmpeg 7.1.6 can crash on e.g. 1080-line input.
+The `power/` loaders and the guarded encoder service in `kernel/venus/` are pinned to the tested device's kernel and boot image and are provided as a reference, not a generic installer. After configuring the service, install the helper with `install -m 0755 kernel/venus/cloudkey-encode /usr/local/bin/cloudkey-encode`. `cloudkey-encode INPUT OUTPUT [BITRATE]` pads video to 128-pixel width and 32-pixel height alignment, encodes H.264 using Venus and omits audio. It does not overwrite output. Padding changes the encoded dimensions. Without padding, the tested FFmpeg 7.1.6 can crash on e.g. 1080-line input.
 
 Short synthetic tests: 1920x1088 ~64 fps; 2560x1440 ~37 fps; 3840x2176 ~27.5 fps. All decoded correctly. These are not sustained or camera benchmarks. The encoder is experimental, DMA-BUF zero-copy is untested, and firmware/IOMMU compatibility and recovery are board-dependent.
 
 ## Licensing
 
-Kernel-derived files and patches retain their original Linux licenses; see `licenses/linux-COPYING`, `licenses/GPL-2.0`, `licenses/BSD-3-Clause` and file SPDX identifiers. Spleen is BSD-2-Clause; retain `oled/vendor/LICENSE-Spleen` and its embedded notice. Upstream patch attribution is retained. Other project-authored files have no separately declared public license yet; choose one before making the repository public. No rights to redistribute third-party device firmware are asserted.
+Project-authored contributions are offered under GPL-2.0-only, to the extent
+of the contributors' rights; see `LICENSE`. Third-party code retains its own
+notices and terms, including the NixOS port's MIT notice, kernel file SPDX
+identifiers and Spleen's BSD-2-Clause license. The combined board file is
+marked GPL-2.0-only AND BSD-3-Clause because of its documented vendor and
+upstream provenance. See `THIRD_PARTY.md`, `COPYING`, `LICENSES/`,
+`licenses/nixos-cloudkey-gen2-MIT` and `oled/vendor/LICENSE-Spleen`.
+No rights to redistribute third-party device firmware are asserted.
 
 ## Credits
 
