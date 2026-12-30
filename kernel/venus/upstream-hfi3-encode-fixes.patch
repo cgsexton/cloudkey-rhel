@@ -1,0 +1,93 @@
+Subject: [RESEARCH] media: venus: backport HFI3 encoder fixes
+
+Backport HFI 3xx H.264 packetization and encoder runtime PM fixes
+from the December 2026 Venus series by Dmitry Baryshkov.
+
+Link: https://lore.kernel.org/linux-arm-msm/20261222-venus-venc-v1-0-4ead6eabb812@oss.qualcomm.com/
+
+diff --git a/drivers/media/platform/qcom/venus/hfi_cmds.c b/drivers/media/platform/qcom/venus/hfi_cmds.c
+--- a/drivers/media/platform/qcom/venus/hfi_cmds.c
++++ b/drivers/media/platform/qcom/venus/hfi_cmds.c
+@@ -1065,6 +1065,7 @@
+ 		break;
+ 	}
+ 	case HFI_PROPERTY_PARAM_VENC_HDR10_PQ_SEI:
++	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8:
+ 		return -ENOTSUPP;
+ 
+ 	/* FOLLOWING PROPERTIES ARE NOT IMPLEMENTED IN CORE YET */
+@@ -1177,6 +1178,13 @@
+ 	case HFI_PROPERTY_PARAM_VDEC_CONTINUE_DATA_TRANSFER:
+ 		/* for 3xx fw version session_continue is used */
+ 		break;
++	case HFI_PROPERTY_PARAM_VENC_H264_TRANSFORM_8X8: {
++		struct hfi_h264_8x8_transform *in = pdata, *tm = prop_data;
++
++		tm->enable_type = in->enable_type;
++		pkt->shdr.hdr.size += sizeof(u32) + sizeof(*tm);
++		break;
++	}
+ 	default:
+ 		ret = pkt_session_set_property_1x(pkt, cookie, ptype, pdata);
+ 		break;
+diff --git a/drivers/media/platform/qcom/venus/venc.c b/drivers/media/platform/qcom/venus/venc.c
+--- a/drivers/media/platform/qcom/venus/venc.c
++++ b/drivers/media/platform/qcom/venus/venc.c
+@@ -630,28 +630,6 @@
+ 	return ret < 0 ? ret : 0;
+ }
+ 
+-static int venc_pm_get_put(struct venus_inst *inst)
+-{
+-	struct venus_core *core = inst->core;
+-	struct device *dev = core->dev_enc;
+-	int ret = 0;
+-
+-	mutex_lock(&core->pm_lock);
+-
+-	if (pm_runtime_suspended(dev)) {
+-		ret = pm_runtime_resume_and_get(dev);
+-		if (ret < 0)
+-			goto error;
+-
+-		ret = pm_runtime_put_autosuspend(dev);
+-	}
+-
+-error:
+-	mutex_unlock(&core->pm_lock);
+-
+-	return ret < 0 ? ret : 0;
+-}
+-
+ static void venc_pm_touch(struct venus_inst *inst)
+ {
+ 	pm_runtime_mark_last_busy(inst->core->dev_enc);
+@@ -1317,8 +1295,9 @@
+ {
+ 	struct venus_inst *inst = vb2_get_drv_priv(vb->vb2_queue);
+ 	struct vb2_v4l2_buffer *vbuf = to_vb2_v4l2_buffer(vb);
++	int pm_ret;
+ 
+-	venc_pm_get_put(inst);
++	pm_ret = venc_pm_get(inst);
+ 
+ 	mutex_lock(&inst->lock);
+ 
+@@ -1327,12 +1306,15 @@
+ 		vbuf->field = V4L2_FIELD_NONE;
+ 		vb2_set_plane_payload(vb, 0, 0);
+ 		v4l2_m2m_buf_done(vbuf, VB2_BUF_STATE_DONE);
+-		mutex_unlock(&inst->lock);
+-		return;
++		goto unlock;
+ 	}
+ 
+ 	venus_helper_vb2_buf_queue(vb);
++unlock:
+ 	mutex_unlock(&inst->lock);
++
++	if (!pm_ret)
++		venc_pm_put(inst, true);
+ }
+ 
+ static const struct vb2_ops venc_vb2_ops = {

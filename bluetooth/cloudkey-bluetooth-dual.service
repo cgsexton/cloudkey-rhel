@@ -1,0 +1,15 @@
+[Unit]
+Description=Cloud Key Bluetooth controller
+After=systemd-modules-load.service local-fs.target
+Before=bluetooth.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/lib/cloudkey/bluetooth/cloudkey-bluetooth-dual.sh start
+ExecStop=/usr/local/lib/cloudkey/bluetooth/cloudkey-bluetooth-dual.sh stop
+TimeoutStartSec=120
+TimeoutStopSec=30
+
+[Install]
+WantedBy=bluetooth.target

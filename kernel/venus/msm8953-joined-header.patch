@@ -1,0 +1,31 @@
+Subject: [RESEARCH] media: venus: disable separate headers on MSM8953
+
+The tested HFI3 path did not return separate H.264 sequence headers.
+Expose the tested joined mode only on the MSM8953 research match.
+The change remains experimental; other codecs and firmware are unverified.
+
+diff --git a/drivers/media/platform/qcom/venus/venc_ctrls.c b/drivers/media/platform/qcom/venus/venc_ctrls.c
+--- a/drivers/media/platform/qcom/venus/venc_ctrls.c
++++ b/drivers/media/platform/qcom/venus/venc_ctrls.c
+@@ -3,6 +3,7 @@
+  * Copyright (c) 2012-2016, The Linux Foundation. All rights reserved.
+  * Copyright (C) 2017 Linaro Ltd.
+  */
++#include <linux/of.h>
+ #include <linux/types.h>
+ #include <media/v4l2-ctrls.h>
+ 
+@@ -502,8 +503,11 @@
+ 	v4l2_ctrl_new_std_menu(&inst->ctrl_handler, &venc_ctrl_ops,
+ 		V4L2_CID_MPEG_VIDEO_HEADER_MODE,
+ 		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME,
+-		~((1 << V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE) |
+-		(1 << V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME)),
++		of_device_is_compatible(inst->core->dev->of_node,
++					"qcom,msm8953-venus") ?
++			~(1 << V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME) :
++			~((1 << V4L2_MPEG_VIDEO_HEADER_MODE_SEPARATE) |
++			  (1 << V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME)),
+ 		V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME);
+ 
+ 	v4l2_ctrl_new_std_menu(&inst->ctrl_handler, &venc_ctrl_ops,

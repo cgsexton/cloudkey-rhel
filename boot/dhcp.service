@@ -1,0 +1,13 @@
+[Unit]
+Description=Cloud Key DHCP bootstrap
+After=sys-subsystem-net-devices-eth0.device
+Wants=sys-subsystem-net-devices-eth0.device
+Before=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/busybox udhcpc -f -i eth0 -s /usr/local/sbin/uck-udhcpc
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

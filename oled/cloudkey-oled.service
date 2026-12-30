@@ -1,0 +1,14 @@
+[Unit]
+Description=Cloud Key OLED clock and system status
+After=systemd-modules-load.service getty@tty1.service
+
+[Service]
+Type=simple
+Environment=TZ=America/New_York
+ExecStartPre=/usr/bin/sh -c 'for i in $(seq 1 30); do test -c /dev/fb0 && break; sleep 1; done; test -c /dev/fb0 && printf 0 > /sys/class/graphics/fbcon/cursor_blink && printf 0 > /sys/class/graphics/fb0/blank'
+ExecStart=/usr/local/bin/cloudkey-oled
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

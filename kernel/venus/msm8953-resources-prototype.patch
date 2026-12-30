@@ -1,0 +1,77 @@
+Subject: [RESEARCH] media: venus: stage unbound MSM8953 resources
+
+Stage an intentionally unbound, compile-only resource table based on the
+downstream device tree. Frequency, bandwidth and security remain
+unverified.
+
+diff --git a/drivers/media/platform/qcom/venus/core.c b/drivers/media/platform/qcom/venus/core.c
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -854,6 +854,67 @@
+ 	{  108000,   255000, 0,  202000, 0 },	/* 720p @ 30 */
+ };
+ 
++/*
++ * Offline research only: no compatible is registered for this table. The
++ * first two bandwidth columns and the maximum load come from the downstream
++ * MSM8953 device tree. 10-bit bandwidth, firmware compatibility and the
++ * maximum single-session workload remain unverified.
++ */
++static const struct freq_tbl msm8953_research_freq_table[] = {
++	{ 1044480, 465000000 },
++};
++
++static const struct bw_tbl msm8953_research_bw_enc[] = {
++	{ 979200, 1044000, 0, 0, 0 },
++	{ 864000,  887000, 0, 0, 0 },
++	{ 489600,  666000, 0, 0, 0 },
++	{ 432000,  578000, 0, 0, 0 },
++	{ 244800,  346000, 0, 0, 0 },
++	{ 216000,  293000, 0, 0, 0 },
++	{ 108000,  151000, 0, 0, 0 },
++};
++
++static const struct bw_tbl msm8953_research_bw_dec[] = {
++	{ 979200, 2365000, 0, 0, 0 },
++	{ 864000, 1978000, 0, 0, 0 },
++	{ 489600, 1133000, 0, 0, 0 },
++	{ 432000,  994000, 0, 0, 0 },
++	{ 244800,  580000, 0, 0, 0 },
++	{ 216000,  501000, 0, 0, 0 },
++	{ 108000,  255000, 0, 0, 0 },
++};
++
++static const struct venus_resources msm8953_research_res __maybe_unused = {
++	.freq_tbl = msm8953_research_freq_table,
++	.freq_tbl_size = ARRAY_SIZE(msm8953_research_freq_table),
++	.reg_tbl = msm8916_reg_preset,
++	.reg_tbl_size = ARRAY_SIZE(msm8916_reg_preset),
++	.bw_tbl_enc = msm8953_research_bw_enc,
++	.bw_tbl_enc_size = ARRAY_SIZE(msm8953_research_bw_enc),
++	.bw_tbl_dec = msm8953_research_bw_dec,
++	.bw_tbl_dec_size = ARRAY_SIZE(msm8953_research_bw_dec),
++	.clks = { "core", "iface", "bus" },
++	.clks_num = 3,
++	.vcodec_clks = { "vcodec0_core" },
++	.vcodec_clks_num = 1,
++	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0" },
++	.vcodec_pmdomains_num = 2,
++	.opp_pmdomain = (const char *[]) { "cx" },
++	.opp_pmdomain_num = 1,
++	.vcodec_num = 1,
++	.max_load = 1044480,
++	.hfi_version = HFI_VERSION_3XX,
++	.vmem_id = VIDC_RESOURCE_NONE,
++	.cp_start = 0,
++	.cp_size = 0x5dc00000,
++	.cp_nonpixel_start = 0x01000000,
++	.cp_nonpixel_size = 0x24800000,
++	.dma_mask = 0xddc00000 - 1,
++	.fwname = "qcom/venus-3.0/venus.mdt",
++	.dec_nodename = "video-decoder",
++	.enc_nodename = "video-encoder",
++};
++
+ static const struct venus_resources sdm660_res = {
+ 	.freq_tbl = sdm660_freq_table,
+ 	.freq_tbl_size = ARRAY_SIZE(sdm660_freq_table),

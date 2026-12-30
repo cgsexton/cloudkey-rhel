@@ -1,0 +1,11 @@
+[Unit]
+Description=Cloud Key guarded poweroff support
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cloudkey/load-cloudkey-poweroff
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

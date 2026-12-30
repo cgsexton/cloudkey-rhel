@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+dir=/usr/local/lib/cloudkey/cpufreq
+marker=/var/lib/cloudkey-cpufreq/starting
+[ "$(uname -r)" = 6.18.67-cloudkey ] || { echo 'Unexpected kernel release' >&2; exit 1; }
+case "$(uname -v)" in '#906 '*) ;; *) echo 'Unexpected kernel build' >&2; exit 1 ;; esac
+cd "$dir"
+sha256sum -c SHA256SUMS
+test ! -e "$marker" && test ! -L "$marker" || {
+    echo 'Previous CPU-frequency startup did not finish; leaving drivers unchanged.' >&2; exit 1;
+}
+install -d -m 0700 /var/lib/cloudkey-cpufreq
+( set -C; printf '%s\n' 'CPU frequency initialization in progress' > "$marker" )
+sync
+
+if [ ! -d /sys/module/cpr4pd ]; then insmod "$dir/cpr4pd.ko" min_uv=855000; fi
+[ "$(cat /sys/module/cpr4pd/parameters/min_uv)" = 855000 ] || { echo 'Unexpected CPR voltage floor' >&2; exit 1; }
+[ "$(readlink -f /sys/bus/platform/devices/b018000.power-controller/driver)" = /sys/bus/platform/drivers/qcom-cpr4pd ] || { echo 'CPR driver not bound' >&2; exit 1; }
+if [ ! -d /sys/module/apcs_msm8953 ]; then insmod "$dir/apcs-msm8953.ko"; fi
+[ "$(readlink -f /sys/bus/platform/devices/b011050.clock-controller/driver)" = /sys/bus/platform/drivers/qcom-apcs-cc-msm8953 ] || { echo 'APCS driver not bound' >&2; exit 1; }
+if [ ! -d /sys/module/qcom_cpufreq_nvmem ]; then insmod "$dir/qcom-cpufreq-nvmem.ko"; fi
+p=/sys/devices/system/cpu/cpufreq/policy0
+n=0
+while [ ! -r "$p/scaling_available_governors" ] && [ "$n" -lt 30 ]; do sleep 1; n=$((n + 1)); done
+[ "$(cat "$p/related_cpus")" = '0 1 2 3 4 5 6 7' ] || { echo 'Unexpected CPU policy' >&2; exit 1; }
+grep -qw performance "$p/scaling_available_governors"
+printf performance > "$p/scaling_governor"
+sleep 15
+[ "$(cat "$p/scaling_governor")" = performance ]
+[ "$(cat /sys/module/cpr4pd/parameters/min_uv)" = 855000 ]
+[ "$(cat /sys/devices/system/cpu/online)" = 0-7 ]
+rm "$marker"
+sync
+printf 'CPU governor: '; cat "$p/scaling_governor"
+printf 'Reported frequency (kHz): '; cat "$p/scaling_cur_freq"

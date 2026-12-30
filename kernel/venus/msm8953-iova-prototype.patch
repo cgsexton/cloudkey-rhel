@@ -1,0 +1,35 @@
+Subject: [RESEARCH] media: venus: prototype SoC-specific IOVA reservation
+
+Reserve the vendor nonsecure IOVA boundary for the unbound MSM8953
+prototype while retaining the existing default for all other devices.
+
+diff --git a/drivers/media/platform/qcom/venus/core.h b/drivers/media/platform/qcom/venus/core.h
+--- a/drivers/media/platform/qcom/venus/core.h
++++ b/drivers/media/platform/qcom/venus/core.h
+@@ -70,6 +70,7 @@
+ 
+ struct venus_resources {
+ 	u64 dma_mask;
++	unsigned long nonsecure_iova_start;
+ 	const struct freq_tbl *freq_tbl;
+ 	unsigned int freq_tbl_size;
+ 	const struct bw_tbl *bw_tbl_enc;
+diff --git a/drivers/media/platform/qcom/venus/core.c b/drivers/media/platform/qcom/venus/core.c
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -470,6 +470,7 @@
+ 	}
+ 
+ 	ret = venus_reserve_iova_region(dev, &core->iova_state, VENUS_NP_RESERVE_IOVA_START,
++					core->res->nonsecure_iova_start ?:
+ 					VENUS_NP_RESERVE_IOVA_SIZE);
+ 	if (ret)
+ 		goto err_core_put;
+@@ -910,6 +911,7 @@
+ 	.cp_nonpixel_start = 0x01000000,
+ 	.cp_nonpixel_size = 0x24800000,
+ 	.dma_mask = 0xddc00000 - 1,
++	.nonsecure_iova_start = 0x5dc00000,
+ 	.fwname = "qcom/venus-3.0/venus.mdt",
+ 	.dec_nodename = "video-decoder",
+ 	.enc_nodename = "video-encoder",

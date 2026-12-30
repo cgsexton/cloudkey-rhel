@@ -1,0 +1,46 @@
+#!/bin/busybox sh
+# Experimental RHEL handoff; uses new overlay directories on the existing p46.
+BB=/bin/busybox
+PATH=/bin:/sbin
+export PATH
+
+fail() {
+    echo "RHEL handoff failed: $*" >&2
+    echo 'Use external-button recovery to restore stock boot.' >&2
+    while :; do $BB sleep 60; done
+}
+
+$BB mount -t devtmpfs devtmpfs /dev || fail 'devtmpfs'
+$BB mount -t proc proc /proc || fail 'proc'
+$BB mount -t sysfs sysfs /sys || fail 'sysfs'
+$BB mount -t tmpfs tmpfs /run || fail 'run tmpfs'
+
+n=0
+while [ "$n" -lt 60 ] && { [ ! -b /dev/mmcblk0p44 ] || [ ! -b /dev/mmcblk0p46 ]; }; do
+    $BB sleep 1
+    n=$((n + 1))
+done
+[ -b /dev/mmcblk0p44 ] && [ -b /dev/mmcblk0p46 ] || fail 'eMMC partitions missing'
+$BB grep -qx 'PARTNAME=rootfs' /sys/class/block/mmcblk0p44/uevent || fail 'unexpected rootfs partition'
+$BB grep -qx 'PARTNAME=overlay' /sys/class/block/mmcblk0p46/uevent || fail 'unexpected overlay partition'
+$BB mkdir -p /mnt/.rofs /mnt/.rwfs /newroot || fail 'mount directories'
+$BB mount -t squashfs -o ro /dev/mmcblk0p44 /mnt/.rofs || fail 'mount rootfs'
+$BB mount -t ext4 -o rw,noatime /dev/mmcblk0p46 /mnt/.rwfs || fail 'mount overlay partition'
+
+upper=/mnt/.rwfs/rhel-mainline-upper
+work=/mnt/.rwfs/rhel-mainline-work
+if [ ! -e "$upper" ] && [ ! -e "$work" ]; then
+    $BB mkdir -m 0755 "$upper" "$work" || fail 'create isolated overlay'
+elif [ ! -d "$upper" ] || [ ! -d "$work" ] || [ -L "$upper" ] || [ -L "$work" ]; then
+    fail 'unexpected isolated overlay layout'
+fi
+$BB mount -t overlay overlay -o "lowerdir=/mnt/.rofs,upperdir=$upper,workdir=$work" /newroot || fail 'mount root overlay'
+[ -x /newroot/sbin/init ] || fail 'RHEL init missing'
+$BB mkdir -p /newroot/mnt/.rofs /newroot/mnt/.rwfs /newroot/dev /newroot/proc /newroot/sys /newroot/run || fail 'handoff directories'
+$BB mount -o move /mnt/.rofs /newroot/mnt/.rofs || fail 'move rootfs mount'
+$BB mount -o move /mnt/.rwfs /newroot/mnt/.rwfs || fail 'move overlay mount'
+$BB mount -o move /dev /newroot/dev || fail 'move dev'
+$BB mount -o move /proc /newroot/proc || fail 'move proc'
+$BB mount -o move /sys /newroot/sys || fail 'move sys'
+$BB mount -o move /run /newroot/run || fail 'move run'
+exec "$BB" switch_root /newroot /sbin/init

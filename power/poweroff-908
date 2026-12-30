@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+module=/usr/local/lib/cloudkey/cloudkey_poweroff.ko
+expected=79f9f8612b88bae79d6536269cb751a2a21d8a8156aa73c65b626b8a664f2d3c
+[ "$(uname -r)" = 6.18.67-cloudkey ] || { echo 'Unexpected kernel release' >&2; exit 1; }
+case "$(uname -v)" in '#908 SMP PREEMPT Wed Dec 30 20:50:56 UTC 2026') ;; *) echo 'Unexpected kernel build' >&2; exit 1 ;; esac
+[ "$(head -c 15851520 /dev/disk/by-partlabel/boot | sha256sum | cut -d ' ' -f 1)" = 61308ff92bb48962c763080b1a1d4165b146807addbba6057be2a33d74bb61af ] || { echo 'Unexpected boot image' >&2; exit 1; }
+[ -f "$module" ] && [ ! -L "$module" ] || { echo 'Poweroff module missing or symlinked' >&2; exit 1; }
+[ "$(sha256sum "$module" | cut -d ' ' -f 1)" = "$expected" ] || { echo 'Poweroff module hash mismatch' >&2; exit 1; }
+[ ! -d /sys/module/powered_halt_prototype ] || { echo 'Conflicting powered-halt module already loaded' >&2; exit 1; }
+[ ! -d /sys/module/cloudkey_poweroff ] || exit 0
+exec /usr/sbin/insmod "$module"

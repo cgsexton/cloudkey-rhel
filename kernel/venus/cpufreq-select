@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+case "$(uname -v)" in
+    '#908 SMP PREEMPT Wed Dec 30 20:50:56 UTC 2026') exec /usr/local/lib/cloudkey/venus-boot/cpufreq-908 ;;
+    *) exec /usr/local/lib/cloudkey/cpufreq/enable-cloudkey-cpufreq ;;
+esac

@@ -1,0 +1,34 @@
+diff --git a/drivers/bluetooth/btqcomsmd.c b/drivers/bluetooth/btqcomsmd.c
+index d669ea4eb..b4143e9e4 100644
+--- a/drivers/bluetooth/btqcomsmd.c
++++ b/drivers/bluetooth/btqcomsmd.c
+@@ -108,12 +108,29 @@ static int btqcomsmd_close(struct hci_dev *hdev)
+ static int btqcomsmd_setup(struct hci_dev *hdev)
+ {
+ 	struct sk_buff *skb;
++	int i;
+ 
+ 	skb = __hci_cmd_sync(hdev, HCI_OP_RESET, 0, NULL, HCI_INIT_TIMEOUT);
+ 	if (IS_ERR(skb))
+ 		return PTR_ERR(skb);
+ 	kfree_skb(skb);
+ 
++	/* Probe whether retrying the first version command immediately
++	 * after reset avoids an observed initialization timeout. This is
++	 * a diagnostic workaround; preserve an error if all attempts fail.
++	 */
++	for (i = 1; i <= 10; i++) {
++		skb = __hci_cmd_sync(hdev, HCI_OP_READ_LOCAL_VERSION, 0, NULL,
++				     msecs_to_jiffies(300));
++		if (!IS_ERR(skb)) {
++			kfree_skb(skb);
++			break;
++		}
++	}
++	if (i > 10)
++		return PTR_ERR(skb);
++	bt_dev_info(hdev, "controller answered after reset (try %d)", i);
++
+ 	/* Devices do not have persistent storage for BD address. Retrieve
+ 	 * it from the firmware node property.
+ 	 */

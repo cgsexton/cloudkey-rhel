@@ -1,0 +1,15 @@
+--- a/drivers/remoteproc/qcom_wcnss.c
++++ b/drivers/remoteproc/qcom_wcnss.c
+@@ -588,6 +588,12 @@ static int wcnss_probe(struct platform_device *pdev)
+ 		return -ENOMEM;
+ 	}
+ 	rproc_coredump_set_elf_info(rproc, ELFCLASS32, EM_NONE);
++	/*
++	 * Cloud Key research: do not start WCNSS merely by binding its driver.
++	 * Starting it remains an explicit remoteproc sysfs operation.  Probe
++	 * still requests and configures supplies; it is not a read-only action.
++	 */
++	rproc->auto_boot = false;
+ 
+ 	wcnss = rproc->priv;
+ 	wcnss->dev = &pdev->dev;

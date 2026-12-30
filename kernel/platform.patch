@@ -1,0 +1,2796 @@
+diff --git a/arch/arm64/boot/dts/qcom/msm8953.dtsi b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+index 76317c578..af9784767 100644
+--- a/arch/arm64/boot/dts/qcom/msm8953.dtsi
++++ b/arch/arm64/boot/dts/qcom/msm8953.dtsi
+@@ -482,6 +482,23 @@ hsusb_phy: phy@79000 {
+ 			status = "disabled";
+ 		};
+ 
++		qfprom: efuse@a4000 {
++			compatible = "qcom,qfprom";
++			reg = <0x000a4000 0x1000>;
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			cpu_speed_bin: cpu_speed_bin@125 {
++				reg = <0x125 1>;
++				bits = <0 3>;
++			};
++
++			cpr_efuse_revision: fusing_rev@23e {
++				reg = <0x23e 1>;
++				bits = <5 3>;
++			};
++		};
++
+ 		rng@e3000 {
+ 			compatible = "qcom,prng";
+ 			reg = <0x000e3000 0x1000>;
+diff --git a/drivers/clk/qcom/Kconfig b/drivers/clk/qcom/Kconfig
+index 6fef0bfc1..5c70d1d83 100644
+--- a/drivers/clk/qcom/Kconfig
++++ b/drivers/clk/qcom/Kconfig
+@@ -134,6 +134,15 @@ config QCOM_CLK_APCS_MSM8916
+ 	  Say Y if you want to support CPU frequency scaling on devices
+ 	  such as msm8916.
+ 
++config QCOM_CLK_APCS_MSM8953
++	tristate "MSM8953 APCS Clock Controller"
++	select INTERCONNECT_CLK if INTERCONNECT
++	help
++	  Support for the APCS Clock Controller on msm8953 devices. The
++	  APCS is managing CPU mux, divider and PLL clocks.
++	  Say Y if you want to support CPU clock scaling using CPUfreq
++	  drivers for dyanmic power management.
++
+ config QCOM_CLK_APCC_MSM8996
+ 	tristate "MSM8996 CPU Clock Controller"
+ 	select QCOM_KRYO_L2_ACCESSORS
+diff --git a/drivers/clk/qcom/Makefile b/drivers/clk/qcom/Makefile
+index 8051d481c..2099bfe28 100644
+--- a/drivers/clk/qcom/Makefile
++++ b/drivers/clk/qcom/Makefile
+@@ -70,6 +70,7 @@ obj-$(CONFIG_MSM_MMCC_8998) += mmcc-msm8998.o
+ obj-$(CONFIG_QCOM_A53PLL) += a53-pll.o
+ obj-$(CONFIG_QCOM_A7PLL) += a7-pll.o
+ obj-$(CONFIG_QCOM_CLK_APCS_MSM8916) += apcs-msm8916.o
++obj-$(CONFIG_QCOM_CLK_APCS_MSM8953) += apcs-msm8953.o
+ obj-$(CONFIG_QCOM_CLK_APCC_MSM8996) += apcs-msm8996.o clk-cpu-8996.o clk-cbf-8996.o
+ obj-$(CONFIG_QCOM_CLK_APCS_SDX55) += apcs-sdx55.o
+ obj-$(CONFIG_QCOM_CLK_RPM) += clk-rpm.o
+diff --git a/drivers/clk/qcom/gcc-msm8953.c b/drivers/clk/qcom/gcc-msm8953.c
+index 8fe1d3e42..88960b899 100644
+--- a/drivers/clk/qcom/gcc-msm8953.c
++++ b/drivers/clk/qcom/gcc-msm8953.c
+@@ -3711,6 +3711,12 @@ static struct clk_branch gcc_usb3_pipe_clk = {
+ 		.enable_mask = BIT(0),
+ 		.hw.init = &(struct clk_init_data) {
+ 			.name = "gcc_usb3_pipe_clk",
++			.parent_data = &(const struct clk_parent_data){
++				.fw_name = "usb3_phy_pipe_clk_src",
++				.name = "usb3_phy_pipe_clk_src",
++			},
++			.num_parents = 1,
++			.flags = CLK_SET_RATE_PARENT,
+ 			.ops = &clk_branch2_ops,
+ 		}
+ 	}
+diff --git a/drivers/cpufreq/cpufreq-dt-platdev.c b/drivers/cpufreq/cpufreq-dt-platdev.c
+index 47dd76acd..45291b25a 100644
+--- a/drivers/cpufreq/cpufreq-dt-platdev.c
++++ b/drivers/cpufreq/cpufreq-dt-platdev.c
+@@ -153,6 +153,9 @@ static const struct of_device_id blocklist[] __initconst = {
+ 	{ .compatible = "qcom,apq8096", },
+ 	{ .compatible = "qcom,msm8909", },
+ 	{ .compatible = "qcom,msm8996", },
++	{ .compatible = "qcom,msm8953", },
++	{ .compatible = "qcom,sdm450", },
++	{ .compatible = "qcom,sdm632", },
+ 	{ .compatible = "qcom,msm8998", },
+ 	{ .compatible = "qcom,qcm2290", },
+ 	{ .compatible = "qcom,qcm6490", },
+diff --git a/drivers/cpufreq/qcom-cpufreq-nvmem.c b/drivers/cpufreq/qcom-cpufreq-nvmem.c
+index 765a5bb81..10209751f 100644
+--- a/drivers/cpufreq/qcom-cpufreq-nvmem.c
++++ b/drivers/cpufreq/qcom-cpufreq-nvmem.c
+@@ -198,6 +198,10 @@ static int qcom_cpufreq_kryo_name_version(struct device *cpu_dev,
+ 	case QCOM_ID_IPQ9554:
+ 	case QCOM_ID_IPQ9570:
+ 	case QCOM_ID_IPQ9574:
++	case QCOM_ID_MSM8953:
++	case QCOM_ID_APQ8053:
++	case QCOM_ID_SDM450:
++	case QCOM_ID_SDA450:
+ 		drv->versions = 1 << (unsigned int)(*speedbin);
+ 		break;
+ 	case QCOM_ID_IPQ5424:
+@@ -208,6 +212,10 @@ static int qcom_cpufreq_kryo_name_version(struct device *cpu_dev,
+ 	case QCOM_ID_APQ8096SG:
+ 		drv->versions = 1 << ((unsigned int)(*speedbin) + 4);
+ 		break;
++	case QCOM_ID_SDM632:
++	case QCOM_ID_SDA632:
++		drv->versions = 1 << ((unsigned int)(*speedbin) + 8);
++		break;
+ 	default:
+ 		BUG();
+ 		break;
+@@ -404,6 +412,12 @@ static const struct qcom_cpufreq_match_data match_data_kryo = {
+ 	.get_version = qcom_cpufreq_kryo_name_version,
+ };
+ 
++static const struct qcom_cpufreq_match_data match_data_kryo_cpr = {
++	.get_version = qcom_cpufreq_kryo_name_version,
++	.pd_names = (const char *[]) { "perf" },
++	.num_pd_names = 1,
++};
++
+ static const struct qcom_cpufreq_match_data match_data_krait = {
+ 	.get_version = qcom_cpufreq_krait_name_version,
+ };
+@@ -593,6 +607,9 @@ static const struct of_device_id qcom_cpufreq_match_list[] __initconst __maybe_u
+ 	{ .compatible = "qcom,apq8096", .data = &match_data_kryo },
+ 	{ .compatible = "qcom,msm8909", .data = &match_data_msm8909 },
+ 	{ .compatible = "qcom,msm8996", .data = &match_data_kryo },
++	{ .compatible = "qcom,msm8953", .data = &match_data_kryo_cpr },
++	{ .compatible = "qcom,sdm450", .data = &match_data_kryo_cpr },
++	{ .compatible = "qcom,sdm632", .data = &match_data_kryo_cpr },
+ 	{ .compatible = "qcom,qcs404", .data = &match_data_qcs404 },
+ 	{ .compatible = "qcom,ipq5332", .data = &match_data_kryo },
+ 	{ .compatible = "qcom,ipq5424", .data = &match_data_kryo },
+diff --git a/drivers/crypto/qcom-rng.c b/drivers/crypto/qcom-rng.c
+index 233aa226d..01e786e17 100644
+--- a/drivers/crypto/qcom-rng.c
++++ b/drivers/crypto/qcom-rng.c
+@@ -37,6 +37,7 @@ struct qcom_rng {
+ 
+ struct qcom_rng_match_data {
+ 	bool hwrng_support;
++	unsigned short quality;	/* 0: QCOM_TRNG_QUALITY */
+ };
+ 
+ static int qcom_rng_read(struct qcom_rng *rng, u8 *data, unsigned int max)
+@@ -122,7 +123,7 @@ static int qcom_rng_probe(struct platform_device *pdev)
+ 	rng->hwrng.init = qcom_hwrng_init;
+ 	rng->hwrng.read = qcom_hwrng_read;
+ 	rng->hwrng.cleanup = qcom_hwrng_cleanup;
+-	rng->hwrng.quality = QCOM_TRNG_QUALITY;
++	rng->hwrng.quality = match_data->quality ?: QCOM_TRNG_QUALITY;
+ 	ret = devm_hwrng_register(&pdev->dev, &rng->hwrng);
+ 	if (ret)
+ 		dev_err(&pdev->dev, "Register hwrng failed: %d\n", ret);
+@@ -130,7 +131,13 @@ static int qcom_rng_probe(struct platform_device *pdev)
+ }
+ 
+ static struct qcom_rng_match_data qcom_prng_match_data = {
+-	.hwrng_support = false,
++	/*
++	 * The PRNG block (MSM8916/MSM8953 era) was /dev/hw_random in the
++	 * vendor kernels. It is a DRBG, not a noise source: register it, but
++	 * credit only 1/16 of its bits.
++	 */
++	.hwrng_support = true,
++	.quality = 64,
+ };
+ 
+ static struct qcom_rng_match_data qcom_prng_ee_match_data = {
+diff --git a/drivers/gpu/drm/solomon/ssd130x.c b/drivers/gpu/drm/solomon/ssd130x.c
+index 4a7d49f0a..31601d3aa 100644
+--- a/drivers/gpu/drm/solomon/ssd130x.c
++++ b/drivers/gpu/drm/solomon/ssd130x.c
+@@ -119,6 +119,42 @@
+ #define SSD130X_SET_VCOMH_VOLTAGE		0xbe
+ #define SSD132X_SET_FUNCTION_SELECT_B		0xd5
+ 
++/*
++ * ssd1322 commands. The SSD1322 is in the ssd132x family (4-bit grey,
++ * two pixels per byte) but its command set is different: command options
++ * are sent as data (D/C# high), a column address selects 4 pixels, and
++ * display data must follow a "write RAM" command.
++ */
++#define SSD1322_SET_COL_RANGE			0x15
++#define SSD1322_WRITE_RAM			0x5c
++#define SSD1322_SET_ROW_RANGE			0x75
++#define SSD1322_SET_REMAP			0xa0
++#define SSD1322_SET_DISPLAY_START		0xa1
++#define SSD1322_SET_DISPLAY_OFFSET		0xa2
++#define SSD1322_SET_DISPLAY_NORMAL		0xa6
++#define SSD1322_SET_FUNCTION_SELECT		0xab
++#define SSD1322_SET_PHASE_LENGTH		0xb1
++#define SSD1322_SET_CLOCK			0xb3
++#define SSD1322_SET_DISPLAY_ENHANCE_A		0xb4
++#define SSD1322_SET_GPIO			0xb5
++#define SSD1322_SET_SECOND_PRECHARGE		0xb6
++#define SSD1322_SELECT_DEFAULT_TABLE		0xb9
++#define SSD1322_SET_PRECHARGE_VOLTAGE		0xbb
++#define SSD1322_SET_VCOMH			0xbe
++#define SSD1322_SET_CONTRAST			0xc1
++#define SSD1322_SET_MASTER_CONTRAST		0xc7
++#define SSD1322_SET_MUX_RATIO			0xca
++#define SSD1322_SET_DISPLAY_ENHANCE_B		0xd1
++#define SSD1322_SET_COMMAND_LOCK		0xfd
++
++#define SSD1322_REMAP_COL			BIT(1)
++#define SSD1322_REMAP_NIBBLE			BIT(2)
++#define SSD1322_REMAP_COM			BIT(4)
++#define SSD1322_REMAP_COM_SPLIT			BIT(5)
++
++/* Pixels selected by one SSD1322 column address */
++#define SSD1322_SEGMENT_WIDTH 4
++
+ /* ssd133x commands */
+ #define SSD133X_SET_COL_RANGE			0x15
+ #define SSD133X_SET_ROW_RANGE			0x75
+@@ -237,6 +273,11 @@ static inline struct ssd130x_device *drm_to_ssd130x(struct drm_device *drm)
+ 	return container_of(drm, struct ssd130x_device, drm);
+ }
+ 
++static inline bool ssd130x_is_ssd1322(struct ssd130x_device *ssd130x)
++{
++	return ssd130x->device_info == &ssd130x_variants[SSD1322_ID];
++}
++
+ /*
+  * Helper to write data (SSD13XX_DATA) to the device.
+  */
+@@ -275,6 +316,35 @@ static int ssd130x_write_cmd(struct ssd130x_device *ssd130x, int count,
+ 	return ret;
+ }
+ 
++/*
++ * Helper to write an SSD1322 command. The first variadic argument is the
++ * command (SSD13XX_COMMAND), the following are its options. The SSD1322
++ * reads command options as data (D/C# high in 4-wire SPI), so they are
++ * written as SSD13XX_DATA.
++ */
++static int ssd1322_write_cmd(struct ssd130x_device *ssd130x, int count,
++			     /* u8 cmd, u8 option, ... */...)
++{
++	unsigned int reg = SSD13XX_COMMAND;
++	va_list ap;
++	u8 value;
++	int ret;
++
++	va_start(ap, count);
++
++	do {
++		value = va_arg(ap, int);
++		ret = regmap_write(ssd130x->regmap, reg, value);
++		if (ret)
++			break;
++		reg = SSD13XX_DATA;
++	} while (--count);
++
++	va_end(ap);
++
++	return ret;
++}
++
+ /* Set address range for horizontal/vertical addressing modes */
+ static int ssd130x_set_col_range(struct ssd130x_device *ssd130x,
+ 				 u8 col_start, u8 cols)
+@@ -525,6 +595,117 @@ static int ssd130x_init(struct ssd130x_device *ssd130x)
+ 				 SSD130X_SET_ADDRESS_MODE_HORIZONTAL);
+ }
+ 
++/* Write one SSD1322 command (buf[0]) with its options (buf[1..count-1]) */
++static int ssd1322_write_buf(struct ssd130x_device *ssd130x, const u8 *buf, int count)
++{
++	int ret;
++
++	ret = regmap_write(ssd130x->regmap, SSD13XX_COMMAND, buf[0]);
++	if (ret || count == 1)
++		return ret;
++
++	return regmap_bulk_write(ssd130x->regmap, SSD13XX_DATA, buf + 1, count - 1);
++}
++
++static int ssd1322_set_window(struct ssd130x_device *ssd130x, unsigned int x,
++			      unsigned int y, unsigned int width, unsigned int height)
++{
++	unsigned int col = (ssd130x->col_offset + x) / SSD1322_SEGMENT_WIDTH;
++	unsigned int cols = DIV_ROUND_UP(width, SSD1322_SEGMENT_WIDTH);
++	int ret;
++
++	ret = ssd1322_write_cmd(ssd130x, 3, SSD1322_SET_COL_RANGE, col, col + cols - 1);
++	if (ret < 0)
++		return ret;
++
++	ret = ssd1322_write_cmd(ssd130x, 3, SSD1322_SET_ROW_RANGE, y, y + height - 1);
++	if (ret < 0)
++		return ret;
++
++	return ssd1322_write_cmd(ssd130x, 1, SSD1322_WRITE_RAM);
++}
++
++static int ssd1322_init(struct ssd130x_device *ssd130x)
++{
++	u8 remap = SSD1322_REMAP_NIBBLE;
++	unsigned int i;
++	int ret;
++
++	/* A column address selects 4 pixels */
++	if (ssd130x->col_offset % SSD1322_SEGMENT_WIDTH ||
++	    ssd130x->width % SSD1322_SEGMENT_WIDTH ||
++	    ssd130x->col_offset + ssd130x->width > 480 || ssd130x->height > 128) {
++		drm_err(&ssd130x->drm, "Invalid ssd1322 geometry: col-offset %u, %ux%u\n",
++			ssd130x->col_offset, ssd130x->width, ssd130x->height);
++		return -EINVAL;
++	}
++
++	if (ssd130x->seg_remap)
++		remap |= SSD1322_REMAP_COL;
++	if (ssd130x->com_invdir)
++		remap |= SSD1322_REMAP_COM;
++	if (ssd130x->com_lrremap)
++		remap |= SSD1322_REMAP_COM_SPLIT;
++
++	{
++		/* Each entry: number of bytes, command, options */
++		const u8 seq[] = {
++			2, SSD1322_SET_COMMAND_LOCK, 0x12,	/* unlock */
++			1, SSD13XX_DISPLAY_OFF,
++			3, SSD1322_SET_REMAP, remap, 0x01,
++			2, SSD1322_SET_DISPLAY_START, 0x00,
++			2, SSD1322_SET_DISPLAY_OFFSET, 0x00,
++			2, SSD1322_SET_FUNCTION_SELECT, 0x01,	/* internal VDD */
++			2, SSD1322_SET_PHASE_LENGTH, 0xf1,
++			2, SSD1322_SET_CLOCK, 0x50,
++			3, SSD1322_SET_DISPLAY_ENHANCE_A, 0xa0, 0xb5,
++			2, SSD1322_SET_GPIO, 0x00,
++			2, SSD1322_SET_SECOND_PRECHARGE, 0x08,
++			1, SSD1322_SELECT_DEFAULT_TABLE,
++			2, SSD1322_SET_PRECHARGE_VOLTAGE, 0x1f,
++			2, SSD1322_SET_VCOMH, 0x01,
++			2, SSD1322_SET_CONTRAST, ssd130x->contrast,
++			2, SSD1322_SET_MASTER_CONTRAST, 0x0a,
++			2, SSD1322_SET_MUX_RATIO, ssd130x->height - 1,
++			3, SSD1322_SET_DISPLAY_ENHANCE_B, 0xa2, 0x20,
++			1, SSD1322_SET_DISPLAY_NORMAL,
++		};
++
++		for (i = 0; i < ARRAY_SIZE(seq); i += seq[i] + 1) {
++			ret = ssd1322_write_buf(ssd130x, &seq[i + 1], seq[i]);
++			if (ret < 0)
++				return ret;
++		}
++	}
++
++	return 0;
++}
++
++/*
++ * Write a rectangle of 8-bit grey pixels (buf) to the SSD1322. x and width
++ * are multiples of SSD1322_SEGMENT_WIDTH. Each byte holds two pixels, the
++ * left one in the high nibble.
++ */
++static int ssd1322_update_rect(struct ssd130x_device *ssd130x,
++			       struct drm_rect *rect, u8 *buf, u8 *data_array)
++{
++	unsigned int width = drm_rect_width(rect);
++	unsigned int height = drm_rect_height(rect);
++	unsigned int i, j, n = 0;
++	int ret;
++
++	ret = ssd1322_set_window(ssd130x, rect->x1, rect->y1, width, height);
++	if (ret < 0)
++		return ret;
++
++	for (i = 0; i < height; i++)
++		for (j = 0; j < width; j += 2)
++			data_array[n++] = (buf[i * width + j] & 0xf0) |
++					  (buf[i * width + j + 1] >> 4);
++
++	return ssd130x_write_data(ssd130x, data_array, n);
++}
++
+ static int ssd132x_init(struct ssd130x_device *ssd130x)
+ {
+ 	int ret;
+@@ -978,6 +1159,11 @@ static void ssd132x_clear_screen(struct ssd130x_device *ssd130x, u8 *data_array)
+ 
+ 	memset(data_array, 0, columns * height);
+ 
++	/* The SSD1322 takes display data only after a window and write RAM */
++	if (ssd130x_is_ssd1322(ssd130x) &&
++	    ssd1322_set_window(ssd130x, 0, 0, ssd130x->width, height) < 0)
++		return;
++
+ 	/* Write out update in one go since horizontal addressing mode is used */
+ 	ssd130x_write_data(ssd130x, data_array, columns * height);
+ }
+@@ -1036,13 +1222,15 @@ static int ssd132x_fb_blit_rect(struct drm_framebuffer *fb,
+ 				struct drm_format_conv_state *fmtcnv_state)
+ {
+ 	struct ssd130x_device *ssd130x = drm_to_ssd130x(fb->dev);
++	unsigned int segment_width = ssd130x_is_ssd1322(ssd130x) ?
++				     SSD1322_SEGMENT_WIDTH : SSD132X_SEGMENT_WIDTH;
+ 	unsigned int dst_pitch;
+ 	struct iosys_map dst;
+ 	int ret = 0;
+ 
+ 	/* Align x to display segment boundaries */
+-	rect->x1 = round_down(rect->x1, SSD132X_SEGMENT_WIDTH);
+-	rect->x2 = min_t(unsigned int, round_up(rect->x2, SSD132X_SEGMENT_WIDTH),
++	rect->x1 = round_down(rect->x1, segment_width);
++	rect->x2 = min_t(unsigned int, round_up(rect->x2, segment_width),
+ 			 ssd130x->width);
+ 
+ 	dst_pitch = drm_rect_width(rect);
+@@ -1056,7 +1244,10 @@ static int ssd132x_fb_blit_rect(struct drm_framebuffer *fb,
+ 
+ 	drm_gem_fb_end_cpu_access(fb, DMA_FROM_DEVICE);
+ 
+-	ssd132x_update_rect(ssd130x, rect, buf, data_array);
++	if (ssd130x_is_ssd1322(ssd130x))
++		ssd1322_update_rect(ssd130x, rect, buf, data_array);
++	else
++		ssd132x_update_rect(ssd130x, rect, buf, data_array);
+ 
+ 	return ret;
+ }
+@@ -1665,7 +1856,10 @@ static void ssd132x_encoder_atomic_enable(struct drm_encoder *encoder,
+ 	if (ret)
+ 		return;
+ 
+-	ret = ssd132x_init(ssd130x);
++	if (ssd130x_is_ssd1322(ssd130x))
++		ret = ssd1322_init(ssd130x);
++	else
++		ret = ssd132x_init(ssd130x);
+ 	if (ret)
+ 		goto power_off;
+ 
+@@ -1798,6 +1992,10 @@ static int ssd130x_update_bl(struct backlight_device *bdev)
+ 
+ 	ssd130x->contrast = brightness;
+ 
++	if (ssd130x_is_ssd1322(ssd130x))
++		return ssd1322_write_cmd(ssd130x, 2, SSD1322_SET_CONTRAST,
++					 ssd130x->contrast);
++
+ 	ret = ssd130x_write_cmd(ssd130x, 1, SSD13XX_CONTRAST);
+ 	if (ret < 0)
+ 		return ret;
+diff --git a/drivers/interconnect/icc-clk.c b/drivers/interconnect/icc-clk.c
+index 93c030608..5633719b1 100644
+--- a/drivers/interconnect/icc-clk.c
++++ b/drivers/interconnect/icc-clk.c
+@@ -7,10 +7,13 @@
+ #include <linux/device.h>
+ #include <linux/interconnect-clk.h>
+ #include <linux/interconnect-provider.h>
++#include <linux/pm_opp.h>
+ 
+ struct icc_clk_node {
++	struct device *dev;
+ 	struct clk *clk;
+ 	bool enabled;
++	bool opp;
+ };
+ 
+ struct icc_clk_provider {
+@@ -25,12 +28,16 @@ struct icc_clk_provider {
+ static int icc_clk_set(struct icc_node *src, struct icc_node *dst)
+ {
+ 	struct icc_clk_node *qn = src->data;
++	unsigned long rate = icc_units_to_bps(src->peak_bw);
+ 	int ret;
+ 
+ 	if (!qn || !qn->clk)
+ 		return 0;
+ 
+-	if (!src->peak_bw) {
++	if (qn->opp)
++		return dev_pm_opp_set_rate(qn->dev, rate);
++
++	if (!rate) {
+ 		if (qn->enabled)
+ 			clk_disable_unprepare(qn->clk);
+ 		qn->enabled = false;
+@@ -45,7 +52,7 @@ static int icc_clk_set(struct icc_node *src, struct icc_node *dst)
+ 		qn->enabled = true;
+ 	}
+ 
+-	return clk_set_rate(qn->clk, icc_units_to_bps(src->peak_bw));
++	return clk_set_rate(qn->clk, rate);
+ }
+ 
+ static int icc_clk_get_bw(struct icc_node *node, u32 *avg, u32 *peak)
+@@ -107,7 +114,9 @@ struct icc_provider *icc_clk_register(struct device *dev,
+ 	icc_provider_init(provider);
+ 
+ 	for (i = 0, j = 0; i < num_clocks; i++) {
++		qp->clocks[i].dev = dev;
+ 		qp->clocks[i].clk = data[i].clk;
++		qp->clocks[i].opp = data[i].opp;
+ 
+ 		node = icc_node_create(first_id + data[i].master_id);
+ 		if (IS_ERR(node)) {
+diff --git a/drivers/phy/qualcomm/phy-qcom-qmp-usb.c b/drivers/phy/qualcomm/phy-qcom-qmp-usb.c
+index e7dd140ad..9bb44eca5 100644
+--- a/drivers/phy/qualcomm/phy-qcom-qmp-usb.c
++++ b/drivers/phy/qualcomm/phy-qcom-qmp-usb.c
+@@ -337,6 +337,98 @@ static const struct qmp_phy_init_tbl msm8996_usb3_pcs_tbl[] = {
+ 	QMP_PHY_INIT_CFG(QPHY_V2_PCS_POWER_STATE_CONFIG2, 0x08),
+ };
+ 
++/*
++ * MSM8953 / APQ8053 USB3 QMP PHY: tables from the vendor device tree
++ * (qcom,qmp-phy-init-seq of ssphy@78000, Ubiquiti UCK-G2-PLUS stock image),
++ * as offsets inside each block (serdes 0x0, tx 0x200, rx 0x400, pcs 0x800).
++ */
++static const struct qmp_phy_init_tbl msm8953_usb3_serdes_tbl[] = {
++	QMP_PHY_INIT_CFG(0x0ac, 0x14),
++	QMP_PHY_INIT_CFG(0x034, 0x08),
++	QMP_PHY_INIT_CFG(0x174, 0x30),
++	QMP_PHY_INIT_CFG(0x03c, 0x06),
++	QMP_PHY_INIT_CFG(0x0b4, 0x00),
++	QMP_PHY_INIT_CFG(0x0b8, 0x08),
++	QMP_PHY_INIT_CFG(0x194, 0x06),
++	QMP_PHY_INIT_CFG(0x19c, 0x01),
++	QMP_PHY_INIT_CFG(0x178, 0x00),
++	QMP_PHY_INIT_CFG(0x0d0, 0x82),
++	QMP_PHY_INIT_CFG(0x0dc, 0x55),
++	QMP_PHY_INIT_CFG(0x0e0, 0x55),
++	QMP_PHY_INIT_CFG(0x0e4, 0x03),
++	QMP_PHY_INIT_CFG(0x078, 0x0b),
++	QMP_PHY_INIT_CFG(0x084, 0x16),
++	QMP_PHY_INIT_CFG(0x090, 0x28),
++	QMP_PHY_INIT_CFG(0x108, 0x80),
++	QMP_PHY_INIT_CFG(0x10c, 0x00),
++	QMP_PHY_INIT_CFG(0x184, 0x0a),
++	QMP_PHY_INIT_CFG(0x04c, 0x15),
++	QMP_PHY_INIT_CFG(0x050, 0x34),
++	QMP_PHY_INIT_CFG(0x054, 0x00),
++	QMP_PHY_INIT_CFG(0x0c8, 0x00),
++	QMP_PHY_INIT_CFG(0x18c, 0x00),
++	QMP_PHY_INIT_CFG(0x0cc, 0x00),
++	QMP_PHY_INIT_CFG(0x128, 0x00),
++	QMP_PHY_INIT_CFG(0x00c, 0x0a),
++	QMP_PHY_INIT_CFG(0x010, 0x01),
++	QMP_PHY_INIT_CFG(0x01c, 0x31),
++	QMP_PHY_INIT_CFG(0x020, 0x01),
++	QMP_PHY_INIT_CFG(0x014, 0x00),
++	QMP_PHY_INIT_CFG(0x018, 0x00),
++	QMP_PHY_INIT_CFG(0x024, 0xde),
++	QMP_PHY_INIT_CFG(0x028, 0x07),
++	QMP_PHY_INIT_CFG(0x048, 0x0f),
++	QMP_PHY_INIT_CFG(0x070, 0x0f),
++	QMP_PHY_INIT_CFG(0x100, 0x80),
++};
++
++static const struct qmp_phy_init_tbl msm8953_usb3_tx_tbl[] = {
++	QMP_PHY_INIT_CFG(0x068, 0x45),
++	QMP_PHY_INIT_CFG(0x0ac, 0x12),
++	QMP_PHY_INIT_CFG(0x094, 0x06),
++	QMP_PHY_INIT_CFG(0x054, 0x00),
++};
++
++static const struct qmp_phy_init_tbl msm8953_usb3_rx_tbl[] = {
++	QMP_PHY_INIT_CFG(0x040, 0x0b),
++	QMP_PHY_INIT_CFG(0x0d8, 0x02),
++	QMP_PHY_INIT_CFG(0x0dc, 0x6c),
++	QMP_PHY_INIT_CFG(0x0e0, 0xbb),
++	QMP_PHY_INIT_CFG(0x108, 0x77),
++	QMP_PHY_INIT_CFG(0x10c, 0x80),
++	QMP_PHY_INIT_CFG(0x114, 0x03),
++	QMP_PHY_INIT_CFG(0x11c, 0x16),
++	QMP_PHY_INIT_CFG(0x048, 0x75),
++	QMP_PHY_INIT_CFG(0x054, 0x00),
++	QMP_PHY_INIT_CFG(0x00c, 0x0a),
++	QMP_PHY_INIT_CFG(0x01c, 0x06),
++	QMP_PHY_INIT_CFG(0x110, 0x00),
++};
++
++static const struct qmp_phy_init_tbl msm8953_usb3_pcs_tbl[] = {
++	QMP_PHY_INIT_CFG(0x0c8, 0x83),
++	QMP_PHY_INIT_CFG(0x0c4, 0x02),
++	QMP_PHY_INIT_CFG(0x0cc, 0x09),
++	QMP_PHY_INIT_CFG(0x0d0, 0xa2),
++	QMP_PHY_INIT_CFG(0x0d4, 0x85),
++	QMP_PHY_INIT_CFG(0x080, 0xd1),
++	QMP_PHY_INIT_CFG(0x084, 0x1f),
++	QMP_PHY_INIT_CFG(0x088, 0x47),
++	QMP_PHY_INIT_CFG(0x00c, 0x9f),
++	QMP_PHY_INIT_CFG(0x024, 0x17),
++	QMP_PHY_INIT_CFG(0x028, 0x0f),
++	QMP_PHY_INIT_CFG(0x0b8, 0x75),
++	QMP_PHY_INIT_CFG(0x0bc, 0x13),
++	QMP_PHY_INIT_CFG(0x0b0, 0x86),
++	QMP_PHY_INIT_CFG(0x0a0, 0x04),
++	QMP_PHY_INIT_CFG(0x08c, 0x44),
++	QMP_PHY_INIT_CFG(0x070, 0xe7),
++	QMP_PHY_INIT_CFG(0x074, 0x03),
++	QMP_PHY_INIT_CFG(0x078, 0x40),
++	QMP_PHY_INIT_CFG(0x07c, 0x00),
++	QMP_PHY_INIT_CFG(0x1d8, 0x88),
++};
++
+ static const struct qmp_phy_init_tbl qdu1000_usb3_uniphy_pcs_tbl[] = {
+ 	QMP_PHY_INIT_CFG(QPHY_V4_PCS_LOCK_DETECT_CONFIG1, 0xc4),
+ 	QMP_PHY_INIT_CFG(QPHY_V4_PCS_LOCK_DETECT_CONFIG2, 0x89),
+@@ -1373,6 +1465,13 @@ static const struct qmp_usb_offsets qmp_usb_offsets_v3_msm8996 = {
+ 	.rx		= 0x400,
+ };
+ 
++static const struct qmp_usb_offsets qmp_usb_offsets_msm8953 = {
++	.serdes		= 0,
++	.pcs		= 0x800,
++	.tx		= 0x200,
++	.rx		= 0x400,
++};
++
+ static const struct qmp_usb_offsets qmp_usb_offsets_v4 = {
+ 	.serdes		= 0,
+ 	.pcs		= 0x0800,
+@@ -1469,6 +1568,22 @@ static const struct qmp_phy_cfg msm8996_usb3phy_cfg = {
+ 	.regs			= qmp_v2_usb3phy_regs_layout,
+ };
+ 
++static const struct qmp_phy_cfg msm8953_usb3phy_cfg = {
++	.offsets		= &qmp_usb_offsets_msm8953,
++
++	.serdes_tbl		= msm8953_usb3_serdes_tbl,
++	.serdes_tbl_num		= ARRAY_SIZE(msm8953_usb3_serdes_tbl),
++	.tx_tbl			= msm8953_usb3_tx_tbl,
++	.tx_tbl_num		= ARRAY_SIZE(msm8953_usb3_tx_tbl),
++	.rx_tbl			= msm8953_usb3_rx_tbl,
++	.rx_tbl_num		= ARRAY_SIZE(msm8953_usb3_rx_tbl),
++	.pcs_tbl		= msm8953_usb3_pcs_tbl,
++	.pcs_tbl_num		= ARRAY_SIZE(msm8953_usb3_pcs_tbl),
++	.vreg_list		= qmp_phy_vreg_l,
++	.num_vregs		= ARRAY_SIZE(qmp_phy_vreg_l),
++	.regs			= qmp_v2_usb3phy_regs_layout,
++};
++
+ static const struct qmp_phy_cfg qdu1000_usb3_uniphy_cfg = {
+ 	.offsets		= &qmp_usb_offsets_v5,
+ 
+@@ -2321,6 +2436,9 @@ static const struct of_device_id qmp_usb_of_match_table[] = {
+ 	}, {
+ 		.compatible = "qcom,ipq9574-qmp-usb3-phy",
+ 		.data = &ipq9574_usb3phy_cfg,
++	}, {
++		.compatible = "qcom,msm8953-qmp-usb3-phy",
++		.data = &msm8953_usb3phy_cfg,
+ 	}, {
+ 		.compatible = "qcom,msm8996-qmp-usb3-phy",
+ 		.data = &msm8996_usb3phy_cfg,
+diff --git a/drivers/pmdomain/qcom/Kconfig b/drivers/pmdomain/qcom/Kconfig
+index 3d3948eab..aab120202 100644
+--- a/drivers/pmdomain/qcom/Kconfig
++++ b/drivers/pmdomain/qcom/Kconfig
+@@ -17,6 +17,20 @@ config QCOM_CPR
+ 	  To compile this driver as a module, choose M here: the module will
+ 	  be called qcom-cpr
+ 
++config QCOM_CPR4PD
++	tristate "Power domain driver for QCOM CPR4 hardware"
++	depends on ARCH_QCOM && HAS_IOMEM && NVMEM_QCOM_QFPROM && REGULATOR
++	select PM_OPP
++	help
++	  Say Y here to enable support for the CPR4 hardware found on Qualcomm
++	  SoCs like MSM8953, SDM450, SDM632.
++
++	  This driver populates CPU OPPs tables based on fuses specific to CPR
++	  hardware. If you want to do CPU frequency scaling say Y here.
++
++	  To compile this driver as a module, choose M here: the module will
++	  be called qcom-cpr4pd
++
+ config QCOM_RPMHPD
+ 	tristate "Qualcomm RPMh Power domain driver"
+ 	depends on QCOM_RPMH && QCOM_COMMAND_DB
+diff --git a/drivers/pmdomain/qcom/Makefile b/drivers/pmdomain/qcom/Makefile
+index 403dfc5af..e136ab47b 100644
+--- a/drivers/pmdomain/qcom/Makefile
++++ b/drivers/pmdomain/qcom/Makefile
+@@ -1,4 +1,5 @@
+ # SPDX-License-Identifier: GPL-2.0
+ obj-$(CONFIG_QCOM_CPR)		+= cpr.o
++obj-$(CONFIG_QCOM_CPR4PD)	+= cpr4pd.o
+ obj-$(CONFIG_QCOM_RPMPD)	+= rpmpd.o
+ obj-$(CONFIG_QCOM_RPMHPD)	+= rpmhpd.o
+diff --git a/drivers/staging/fbtft/Kconfig b/drivers/staging/fbtft/Kconfig
+index c26557682..4670d5f38 100644
+--- a/drivers/staging/fbtft/Kconfig
++++ b/drivers/staging/fbtft/Kconfig
+@@ -126,6 +126,12 @@ config FB_TFT_SSD1331
+ 	help
+ 	  Framebuffer support for SSD1331
+ 
++config FB_TFT_SP8110
++	tristate "FB driver for the Visionox SP8110 OLED (Cloud Key Gen2 Plus)"
++	help
++	  Framebuffer support for the Visionox SP8110 160x60 grey OLED
++	  (SSD1322-class controller).
++
+ config FB_TFT_SSD1351
+ 	tristate "FB driver for the SSD1351 LCD Controller"
+ 	help
+diff --git a/drivers/staging/fbtft/Makefile b/drivers/staging/fbtft/Makefile
+index e9cdf0f0a..a5febda4f 100644
+--- a/drivers/staging/fbtft/Makefile
++++ b/drivers/staging/fbtft/Makefile
+@@ -28,6 +28,7 @@ obj-$(CONFIG_FB_TFT_SSD1305)     += fb_ssd1305.o
+ obj-$(CONFIG_FB_TFT_SSD1306)     += fb_ssd1306.o
+ obj-$(CONFIG_FB_TFT_SSD1305)     += fb_ssd1325.o
+ obj-$(CONFIG_FB_TFT_SSD1331)     += fb_ssd1331.o
++obj-$(CONFIG_FB_TFT_SP8110)      += fb_sp8110.o
+ obj-$(CONFIG_FB_TFT_SSD1351)     += fb_ssd1351.o
+ obj-$(CONFIG_FB_TFT_ST7735R)     += fb_st7735r.o
+ obj-$(CONFIG_FB_TFT_ST7789V)     += fb_st7789v.o
+diff --git a/include/linux/interconnect-clk.h b/include/linux/interconnect-clk.h
+index 9bcee3e9c..78c189876 100644
+--- a/include/linux/interconnect-clk.h
++++ b/include/linux/interconnect-clk.h
+@@ -13,6 +13,7 @@ struct icc_clk_data {
+ 	const char *name;
+ 	unsigned int master_id;
+ 	unsigned int slave_id;
++	bool opp;
+ };
+ 
+ struct icc_provider *icc_clk_register(struct device *dev,
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-cpufreq.dtsi b/arch/arm64/boot/dts/qcom/msm8953-cpufreq.dtsi
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/msm8953-cpufreq.dtsi
+@@ -0,0 +1,358 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * CPU frequency scaling for MSM8953 / APQ8053: APCS CPU and CCI clocks, CPR4
++ * voltage domain, operating points. Nodes and tables from the msm8953-mainline
++ * fork (Vladimir Lypak; branch barni2000/6.18/develop, commits ad98f73,
++ * 5f1e111, 52d53db), moved out of msm8953.dtsi so mainline's file stays as it
++ * is. Differences from the fork: no PSCI power domains on the CPU nodes (the
++ * fork adds them in other commits); the CPUs have only the CPR "perf" domain.
++ * Drivers: patches 0002-0004 (apcs-msm8953, cpr4pd, qcom-cpufreq-nvmem).
++ */
++
++#include <dt-bindings/clock/qcom,apcs-msm8953.h>
++
++/ {
++	cpu_opp: opp-table-cpu {
++		compatible = "operating-points-v2-kryo-cpu";
++		nvmem-cells = <&cpu_speed_bin>;
++		opp-shared;
++
++		opp-614400 {
++			opp-hz = /bits/ 64 <614400000>;
++			opp-peak-kBps = <806400>, <307200>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x4500>;
++			opp-suspend;
++			required-opps = <&cpr_opp_6144>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-652800 {
++			opp-hz = /bits/ 64 <652800000>;
++			opp-peak-kBps = <806400>, <320900>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0xc5>;
++			opp-suspend;
++			required-opps = <&cpr_opp_6528>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-844800 {
++			opp-hz = /bits/ 64 <844800000>;
++			opp-peak-kBps = <3400000>, <389400>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_8448>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-1036800 {
++			opp-hz = /bits/ 64 <1036800000>;
++			opp-peak-kBps = <4200000>, <499200>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_10368>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-1228800 {
++			opp-hz = /bits/ 64 <1228800000>;
++			opp-peak-kBps = <5000000>, <612100>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_12288>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-1420800 {
++			opp-hz = /bits/ 64 <1420800000>;
++			opp-peak-kBps = <5800000>, <716800>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_14208>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-1612800 {
++			opp-hz = /bits/ 64 <1612800000>;
++			opp-peak-kBps = <6600000>, <778900>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_16128>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-1804800 {
++			opp-hz = /bits/ 64 <1804800000>;
++			opp-peak-kBps = <7400000>, <787200>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x45c5>;
++			required-opps = <&cpr_opp_18048>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-2016000 {
++			opp-hz = /bits/ 64 <2016000000>;
++			opp-peak-kBps = <7400000>, <787200>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x85>;
++			required-opps = <&cpr_opp_20160>;
++			clock-latency-ns = <1000000>;
++		};
++		opp-2208000 {
++			opp-hz = /bits/ 64 <2208000000>;
++			opp-peak-kBps = <7400000>, <787200>;
++			opp-avg-kBps = <512000>, <0>;
++			opp-supported-hw = <0x80>;
++			required-opps = <&cpr_opp_22080>;
++			clock-latency-ns = <1000000>;
++		};
++	};
++
++
++	cpr_opp: opp-table-cpr {
++		compatible = "operating-points-v2";
++
++		cpr_opp_6144: opp-6144 { opp-level = <6144>; };
++		cpr_opp_6336: opp-6336 { opp-level = <6336>; };
++		cpr_opp_6528: opp-6528 { opp-level = <6528>; };
++		cpr_opp_8448: opp-8448 { opp-level = <8448>; };
++		cpr_opp_10368: opp-10368 { opp-level = <10368>; };
++		cpr_opp_12288: opp-12288 { opp-level = <12288>; };
++		cpr_opp_14208: opp-14208 { opp-level = <14208>; };
++		cpr_opp_16128: opp-16128 { opp-level = <16128>; };
++		cpr_opp_18048: opp-18048 { opp-level = <18048>; };
++		cpr_opp_20160: opp-20160 { opp-level = <20160>; };
++		cpr_opp_22080: opp-22080 { opp-level = <22080>; };
++	};
++
++	cci_opp: opp-table-cci {
++		compatible = "operating-points-v2";
++
++		cci_opp_307200: opp-307200 {
++			opp-hz = /bits/ 64 <307200000>;
++			required-opps = <&cpr_opp_6144>;
++		};
++		cci_opp_389400: opp-389400 {
++			opp-hz = /bits/ 64 <389400000>;
++			required-opps = <&cpr_opp_8448>;
++		};
++		cci_opp_499200: opp-499200 {
++			opp-hz = /bits/ 64 <499200000>;
++			required-opps = <&cpr_opp_10368>;
++		};
++		cci_opp_612100: opp-612100 {
++			opp-hz = /bits/ 64 <612100000>;
++			required-opps = <&cpr_opp_12288>;
++		};
++		cci_opp_716800: opp-716800 {
++			opp-hz = /bits/ 64 <716800000>;
++			required-opps = <&cpr_opp_14208>;
++		};
++		cci_opp_778900: opp-778900 {
++			opp-hz = /bits/ 64 <778900000>;
++			required-opps = <&cpr_opp_16128>;
++		};
++		cci_opp_787200: opp-787200 {
++			opp-hz = /bits/ 64 <787200000>;
++			required-opps = <&cpr_opp_18048>;
++		};
++	};
++};
++
++/* The APCS clock registers start at 0x50 inside the mailbox block. */
++&apcs {
++	reg = <0x0b011000 0x50>;
++};
++
++&soc {
++	apcscc: clock-controller@b011050 {
++		compatible = "qcom,apcs-cc-msm8953";
++		reg = <0x0b011050 0x10>,
++		      <0x0b016000 0x50>,
++		      <0x0b111050 0x10>,
++		      <0x0b116000 0x50>,
++		      <0x0b1d0000 0x50>,
++		      <0x0b1d1050 0x10>;
++		reg-names = "cpu4_rcg_cbr",
++			    "cpu4_pll",
++			    "cpu0_rcg_cbr",
++			    "cpu0_pll",
++			    "cci_pll",
++			    "cci_rcg_cbr";
++
++		assigned-clocks = <&apcscc APCS_CPU0_CLK_SRC>,
++				  <&apcscc APCS_CPU4_CLK_SRC>,
++				  <&apcscc APCS_CCI_CLK_SRC>;
++		assigned-clock-rates = <748800000>, <748800000>, <299520000>;
++
++		clocks = <&xo_board>,
++			 <&gcc GPLL0_EARLY>,
++			 <&gcc GPLL2_EARLY>,
++			 <&gcc GPLL4_EARLY>,
++			 <&apcscc APCS_CCI_CLK>;
++		clock-names = "osc",
++			      "gpll0",
++			      "gpll2",
++			      "gpll4",
++			      "cci-icc";
++
++		operating-points-v2 = <&cci_opp>;
++		power-domains = <&cpr 0>;
++
++		#clock-cells = <1>;
++		#interconnect-cells = <1>;
++	};
++
++	cpr: power-controller@b018000 {
++		compatible = "qcom,msm8953-cpr4pd";
++
++		nvmem = <&qfprom>;
++		nvmem-cells = <&cpr_efuse_revision>,
++			      <&cpu_speed_bin>;
++		nvmem-cell-names = "fusing_rev",
++				   "speed_bin";
++
++		reg = <0xb018000 0x4000>,
++		      <0xb111200 0x100>,
++		      <0xb1d1360 0x14>,
++		      <0x19461d4 0x8>;
++		reg-names = "cpr",
++			    "apm",
++			    "apcs-mem-acc",
++			    "tcsr-mem-acc";
++
++		clocks = <&xo_board>;
++		clock-names = "ref";
++
++		operating-points-v2 = <&cpr_opp>;
++		apc-supply = <&vreg_apc>;
++
++		#power-domain-cells = <1>;
++	};
++};
++
++/*
++ * The PMIC driver (qcom-spmi-pmic) knows "qcom,pm8950" as a two-ID PMIC but
++ * has no "qcom,pm8953" entry, so pmic@1 fell back to the one-ID default,
++ * read revision registers its ID does not have, and failed (-ENODEV): no
++ * regulators, so no CPR and no CPU clock. PM8953 has the same two-ID layout;
++ * the pm8950 fallback makes pmic@1 take its revision from pmic@0.
++ */
++&{/soc@0/spmi@200f000/pmic@0} {
++	compatible = "qcom,pm8953", "qcom,pm8950", "qcom,spmi-pmic";
++};
++
++/* APC rail (PMIC SMPS5), driven over SPMI (no SAW link, as in the fork). */
++&{/soc@0/spmi@200f000/pmic@1} {
++	compatible = "qcom,pm8953", "qcom,pm8950", "qcom,spmi-pmic";
++	spmi_regulators: regulators {
++		compatible = "qcom,pm8950-regulators";
++
++		vreg_apc: s5 {
++			regulator-min-microvolt = <400000>;
++			regulator-max-microvolt = <1065000>;
++			regulator-always-on;
++			regulator-initial-mode = <1>;
++			regulator-allowed-modes = <1>, <2>, <3>;
++		};
++	};
++};
++
++&cpu0 {
++	clocks = <&apcscc APCS_CPU0_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu1 {
++	clocks = <&apcscc APCS_CPU0_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu2 {
++	clocks = <&apcscc APCS_CPU0_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu3 {
++	clocks = <&apcscc APCS_CPU0_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu4 {
++	clocks = <&apcscc APCS_CPU4_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu5 {
++	clocks = <&apcscc APCS_CPU4_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu6 {
++	clocks = <&apcscc APCS_CPU4_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++&cpu7 {
++	clocks = <&apcscc APCS_CPU4_CLK>;
++	clock-names = "cpu";
++	operating-points-v2 = <&cpu_opp>;
++	power-domains = <&cpr 0>;
++	power-domain-names = "perf";
++	interconnects = <&bimc MAS_APPS_PROC RPM_ACTIVE_TAG
++			 &bimc SLV_EBI RPM_ACTIVE_TAG>,
++			<&apcscc APCS_MAS_CCI
++			 &apcscc APCS_SLV_BIMC>;
++};
++
++/*
++ * Unit 1 (APQ8053, Cloud Key Gen2 Plus) resets within seconds at 2016 MHz
++ * (fused 955 mV), twice; 1804.8 MHz is stable under full load. The CPU
++ * table therefore stops at 1804.8 MHz.
++ */
++&cpu_opp {
++	/delete-node/ opp-2016000;
++	/delete-node/ opp-2208000;
++};
+diff --git a/arch/arm64/boot/dts/qcom/msm8953-ubiquiti-uck-g2-plus.dts b/arch/arm64/boot/dts/qcom/msm8953-ubiquiti-uck-g2-plus.dts
+new file mode 100644
+--- /dev/null
++++ b/arch/arm64/boot/dts/qcom/msm8953-ubiquiti-uck-g2-plus.dts
+@@ -0,0 +1,497 @@
++// SPDX-License-Identifier: BSD-3-Clause
++/*
++ * Ubiquiti UniFi Cloud Key Gen2 Plus (UCK-G2-PLUS).
++ *
++ * Origin: jmewing/uckp-gen2 kernel-port/msm8953-ubiquiti-uck.dts at commit
++ * 2294c84d4ae6dda0395a025ac6762977b2383c78 (BSD-3-Clause per its SPDX header),
++ * itself derived from the Ubiquiti GPL vendor DTS (apq8053-ck-plus.dts).
++ * Changes in this repository are tracked in git.
++ */
++/*
++ * Ubiquiti UniFi Cloud Key Gen2 Plus (UCK G2 Plus, "UCKP")
++ * Qualcomm APQ8053 / MSM8953 (Snapdragon 625)
++ *
++ * Ported to the msm8953-mainline tree from Ubiquiti's GPL vendor DTS
++ * (apq8053-ck-plus.dts + msm8953-ck-plus.dtsi).  Minimal bring-up:
++ * serial console, eMMC (rootfs), SD card, USB3, PMIC regulators, power/keys.
++ */
++/dts-v1/;
++
++#include "msm8953.dtsi"
++#include "pm8953.dtsi"
++#include "pmi8950.dtsi"
++#include "msm8953-cpufreq.dtsi"
++
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++
++/delete-node/ &cont_splash_mem;
++/delete-node/ &qseecom_mem;
++
++/*
++ * Memory for parts this board does not have or use, given back to Linux
++ * (about 131 MiB): the APQ8053 has no modem (mpss 106 MiB, mba 1 MiB), the
++ * audio DSP is unused (adsp 17 MiB), and no video codec runs (venus 7 MiB).
++ * The processors that would use them are removed with them.
++ */
++/delete-node/ &mpss;
++/delete-node/ &mpss_mem;
++/delete-node/ &mba_mem;
++/delete-node/ &lpass;
++/delete-node/ &adsp_fw_mem;
++/delete-node/ &venus_mem;
++
++/ {
++	model = "Ubiquiti Networks, Inc. APQ8053 CloudKey Plus";
++	compatible = "ubiquiti,uck-g2-plus", "qcom,msm8953";
++	chassis-type = "embedded";
++	/*
++	 * aboot (Qualcomm LK) matches appended DTBs on qcom,msm-id/qcom,board-id.
++	 * Device socinfo reports id=304 (0x130), hw_plat=250 (0xfa) -- must match
++	 * the stock DTBs or aboot errors with "Couldn't find the suitable DTB!".
++	 */
++	qcom,msm-id = <304 0>;
++	qcom,board-id = <250 0>;
++
++	aliases {
++		mmc0 = &sdhc_1;	/* eMMC  (system + appdata) */
++		mmc1 = &sdhc_2;	/* microSD */
++		serial0 = &uart_0;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	reserved-memory {
++		qseecom_mem: qseecom@84a00000 {
++			reg = <0x0 0x84a00000 0x0 0x1900000>;
++			no-map;
++		};
++
++		/* Vendor size (20 MiB); 32 MiB ran into the ramoops region. */
++		cont_splash_mem: cont-splash@90001000 {
++			reg = <0x0 0x90001000 0x0 0x013ff000>;
++			no-map;
++		};
++
++		/*
++		 * Match the vendor ramoops region so pstore survives a crash and
++		 * can be read on next boot (visibility into a failed 6.19 boot).
++		 * Vendor: ramoops_region@92000000, 2 MiB.
++		 */
++		ramoops@92000000 {
++			compatible = "ramoops";
++			reg = <0x0 0x92000000 0x0 0x00200000>;
++			record-size = <0x40000>;
++			console-size = <0x80000>;
++			pmsg-size = <0x40000>;
++			ftrace-size = <0x0>;
++		};
++	};
++
++	gpio-keys {
++		compatible = "gpio-keys";
++		pinctrl-names = "default";
++		pinctrl-0 = <&gpio_key_default>;
++
++		key-reset {
++			label = "reset";
++			gpios = <&tlmm 93 GPIO_ACTIVE_LOW>;
++			linux,code = <KEY_RESTART>;
++			debounce-interval = <15>;
++		};
++	};
++
++	vph_pwr: vph-pwr-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "vph_pwr";
++		regulator-min-microvolt = <3700000>;
++		regulator-max-microvolt = <3700000>;
++		regulator-always-on;
++		regulator-boot-on;
++	};
++
++	/* USB / SATA power enables on the UCK (from vendor DTS) */
++	usb_vbus: usb-vbus-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "usb_vbus";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&tlmm 102 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	hdd_vbus: hdd-vbus-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "hdd_vbus";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&tlmm 101 GPIO_ACTIVE_HIGH>;
++		enable-active-high;
++		regulator-always-on;
++	};
++
++	/*
++	 * 5 V output to the second USB-C port (the port that is not the power
++	 * input). Vendor DTS: "usbc_ext_vbus", pin "usbic_o_en", GPIO 118, active
++	 * low, driven low (on) at boot. The port data lines go to port 3 of the
++	 * TI USB 2 hub (bus 1-1.3). Without this 5 V, a USB device on that port
++	 * never connects. Tested: a USB HID device enumerated at full speed while
++	 * the line was low; network and SATA stayed up.
++	 */
++	usbc_ext_vbus: usbc-ext-vbus-regulator {
++		compatible = "regulator-fixed";
++		regulator-name = "usbc_ext_vbus";
++		regulator-min-microvolt = <5000000>;
++		regulator-max-microvolt = <5000000>;
++		gpio = <&tlmm 118 GPIO_ACTIVE_LOW>;
++		regulator-always-on;
++	};
++};
++
++&uart_0 {
++	status = "okay";
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart_console_active>;
++};
++
++&pm8953_resin {
++	linux,code = <KEY_VOLUMEDOWN>;
++	status = "okay";
++};
++
++&rpm_requests {
++	regulators {
++		compatible = "qcom,rpm-pm8953-regulators";
++
++		vdd_s1-supply = <&vph_pwr>;
++		vdd_s2-supply = <&vph_pwr>;
++		vdd_s3-supply = <&vph_pwr>;
++		vdd_s4-supply = <&vph_pwr>;
++		vdd_s5-supply = <&vph_pwr>;
++		vdd_s6-supply = <&vph_pwr>;
++		vdd_s7-supply = <&vph_pwr>;
++		vdd_l1-supply = <&pm8953_s3>;
++		vdd_l2_l3-supply = <&pm8953_s3>;
++		vdd_l4_l5_l6_l7_l16_l19-supply = <&pm8953_s4>;
++		vdd_l8_l11_l12_l13_l14_l15-supply = <&vph_pwr>;
++		vdd_l9_l10_l17_l18_l22-supply = <&vph_pwr>;
++		vdd_l23-supply = <&pm8953_s3>;
++
++		pm8953_s1: s1 {
++			regulator-min-microvolt = <863000>;
++			regulator-max-microvolt = <1152000>;
++		};
++
++		pm8953_s3: s3 {
++			regulator-min-microvolt = <1224000>;
++			regulator-max-microvolt = <1224000>;
++		};
++
++		pm8953_s4: s4 {
++			regulator-min-microvolt = <1896000>;
++			regulator-max-microvolt = <2048000>;
++		};
++
++		pm8953_l1: l1 {
++			regulator-min-microvolt = <1000000>;
++			regulator-max-microvolt = <1100000>;
++		};
++
++		pm8953_l2: l2 {
++			regulator-min-microvolt = <975000>;
++			regulator-max-microvolt = <1225000>;
++		};
++
++		pm8953_l3: l3 {
++			regulator-min-microvolt = <925000>;
++			regulator-max-microvolt = <925000>;
++			regulator-allow-set-load;
++		};
++
++		pm8953_l5: l5 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++		};
++
++		pm8953_l6: l6 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++			regulator-always-on;
++		};
++
++		pm8953_l7: l7 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1900000>;
++		};
++
++		pm8953_l8: l8 {
++			regulator-min-microvolt = <2900000>;
++			regulator-max-microvolt = <2900000>;
++		};
++
++		pm8953_l9: l9 {
++			regulator-min-microvolt = <3000000>;
++			regulator-max-microvolt = <3300000>;
++		};
++
++		pm8953_l10: l10 {
++			regulator-min-microvolt = <2850000>;
++			regulator-max-microvolt = <2850000>;
++			regulator-always-on;
++		};
++
++		pm8953_l11: l11 {
++			regulator-min-microvolt = <2950000>;
++			regulator-max-microvolt = <2950000>;
++		};
++
++		pm8953_l12: l12 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <2950000>;
++		};
++
++		pm8953_l13: l13 {
++			regulator-min-microvolt = <3125000>;
++			regulator-max-microvolt = <3125000>;
++		};
++
++		pm8953_l16: l16 {
++			regulator-min-microvolt = <1800000>;
++			regulator-max-microvolt = <1800000>;
++		};
++
++		pm8953_l17: l17 {
++			regulator-min-microvolt = <2850000>;
++			regulator-max-microvolt = <2850000>;
++		};
++
++		pm8953_l19: l19 {
++			regulator-min-microvolt = <1200000>;
++			regulator-max-microvolt = <1350000>;
++		};
++
++		pm8953_l22: l22 {
++			regulator-min-microvolt = <2800000>;
++			regulator-max-microvolt = <2850000>;
++			regulator-always-on;
++		};
++
++		pm8953_l23: l23 {
++			regulator-min-microvolt = <975000>;
++			regulator-max-microvolt = <1225000>;
++		};
++	};
++};
++
++/* eMMC: system rootfs (p44/p46/p47) + the internal 1TB disk */
++&sdhc_1 {
++	vmmc-supply = <&pm8953_l8>;
++	vqmmc-supply = <&pm8953_l5>;
++
++	pinctrl-names = "default", "sleep";
++	pinctrl-0 = <&sdc1_clk_on &sdc1_cmd_on &sdc1_data_on &sdc1_rclk_on>;
++	pinctrl-1 = <&sdc1_clk_off &sdc1_cmd_off &sdc1_data_off &sdc1_rclk_off>;
++
++	non-removable;
++	status = "okay";
++};
++
++/* microSD slot */
++&sdhc_2 {
++	vmmc-supply = <&pm8953_l11>;
++	vqmmc-supply = <&pm8953_l12>;
++
++	cd-gpios = <&tlmm 133 GPIO_ACTIVE_LOW>;
++
++	pinctrl-names = "default", "sleep";
++	pinctrl-0 = <&sdc2_clk_on &sdc2_cmd_on &sdc2_data_on &sdc2_cd_on>;
++	pinctrl-1 = <&sdc2_clk_off &sdc2_cmd_off &sdc2_data_off &sdc2_cd_off>;
++
++	status = "okay";
++};
++
++&hsusb_phy {
++	vdd-supply = <&pm8953_l3>;
++	vdda-pll-supply = <&pm8953_l7>;
++	vdda-phy-dpdm-supply = <&pm8953_l13>;
++
++	status = "okay";
++};
++
++&usb3 {
++	/*
++	 * The mainline dtsi has no SuperSpeed PHY, so it makes the controller
++	 * use the UTMI clock as its pipe clock. That switches SuperSpeed off;
++	 * with the QMP PHY below the real pipe clock must be used.
++	 */
++	/delete-property/ qcom,select-utmi-as-pipe-clk;
++	status = "okay";
++};
++
++&usb3_dwc3 {
++	/*
++	 * The mainline dtsi sets `usb-role-switch` with no role-switch-default-mode.
++	 * dwc3_drd_init() -> dwc3_setup_role_switch(): no default mode =>
++	 * USB_DR_MODE_UNKNOWN => controller defaults to PERIPHERAL. That kills the
++	 * internal USB hub, so the AX88179 NIC never enumerates and the box looks
++	 * dead. Drop the property (what the mainline msm8953 phones do) so
++	 * dr_mode="host" actually takes effect.
++	 */
++	/delete-property/ usb-role-switch;
++	/* The UCK's NIC + SATA live on the SuperSpeed root hub; the mainline dtsi
++	 * caps the controller at high-speed, so enable SuperSpeed with the QMP PHY. */
++	/delete-property/ maximum-speed;
++	dr_mode = "host";
++	phys = <&hsusb_phy>, <&ssphy>;
++	phy-names = "usb2-phy", "usb3-phy";
++};
++
++/*
++ * USB3 SuperSpeed (QMP) PHY on the UCK.
++ *
++ * The UCK has no on-SoC Ethernet: LAN is an ASIX AX88179 USB3 NIC behind a
++ * TI USB3 hub on the SuperSpeed root hub (the SATA bridge too). Mainline
++ * msm8953 has NO SuperSpeed PHY node and no QMP driver entry for it, so the
++ * SS hub never enumerates -> no NIC -> no network. This node provides it,
++ * using the mainline QMP v3 driver (msm8996 is the same QMP generation) and
++ * the SS PHY register block at 0x78000 (from Ubiquiti's vendor DTS).
++ */
++&soc {
++	ssphy: phy@78000 {
++		/* patch 0008: QMP v2 layout, PCS at 0x800, vendor init tables */
++		compatible = "qcom,msm8953-qmp-usb3-phy";
++		reg = <0x00078000 0x9f8>;
++
++		clocks = <&gcc GCC_USB3_AUX_CLK>,
++			 <&gcc GCC_USB_PHY_CFG_AHB_CLK>,
++			 <&gcc GCC_USB_SS_REF_CLK>,
++			 <&gcc GCC_USB3_PIPE_CLK>;
++		clock-names = "aux", "cfg_ahb", "ref", "pipe";
++
++		clock-output-names = "usb3_phy_pipe_clk_src";
++		#clock-cells = <0>;
++		#phy-cells = <0>;
++
++		resets = <&gcc GCC_USB3_PHY_BCR>,
++			 <&gcc GCC_USB3PHY_PHY_BCR>;
++		reset-names = "phy_phy", "phy";
++
++		vdda-phy-supply = <&pm8953_l3>;
++		vdda-pll-supply = <&pm8953_l7>;
++
++		status = "okay";
++	};
++};
++
++/*
++ * APSS watchdog (vendor DTS: qcom,wdt@b017000). Bark interrupt SPI 3,
++ * bite SPI 4. systemd pets it (cloudkey watchdog option).
++ */
++&soc {
++	watchdog@b017000 {
++		compatible = "qcom,apss-wdt-msm8953", "qcom,kpss-wdt";
++		reg = <0x0b017000 0x1000>;
++		interrupts = <GIC_SPI 3 IRQ_TYPE_EDGE_RISING>,
++			     <GIC_SPI 4 IRQ_TYPE_EDGE_RISING>;
++		clocks = <&sleep_clk>;
++		timeout-sec = <30>;
++	};
++};
++
++/* Front-panel LEDs: LP5562 on i2c_5 (vendor DTS: blue on channel 2, white
++ * on channel 3; channels 0 and 1 are not connected). */
++&i2c_5 {
++	status = "okay";
++
++	led-controller@30 {
++		compatible = "ti,lp5562";
++		reg = <0x30>;
++		#address-cells = <1>;
++		#size-cells = <0>;
++		clock-mode = /bits/ 8 <2>;
++
++		led@2 {
++			reg = <2>;
++			chan-name = "blue";
++			color = <LED_COLOR_ID_BLUE>;
++			function = LED_FUNCTION_STATUS;
++			led-cur = /bits/ 8 <0x20>;
++			max-cur = /bits/ 8 <0x60>;
++		};
++
++		led@3 {
++			reg = <3>;
++			chan-name = "white";
++			color = <LED_COLOR_ID_WHITE>;
++			function = LED_FUNCTION_STATUS;
++			led-cur = /bits/ 8 <0x20>;
++			max-cur = /bits/ 8 <0x60>;
++		};
++	};
++};
++
++/* Front OLED: Visionox SP8110, 160x60 grey, SSD1322 controller. Wiring
++ * from the stock device tree: SPI mode 3, reset GPIO 35 (active low), D/C
++ * GPIO 87; avdd is pm8953_l10 (2.85 V) and dvdd pm8953_l5 (1.8 V), both on. */
++&spi_3 {
++	status = "okay";
++
++	/* DRM ssd130x driver with real SSD1322 support (patch 0015). The panel
++	 * is 160 px of the controller's 480, from pixel 160 (column 0x28).
++	 * Column remap (default), COM remap and odd/even COM split give the
++	 * remap byte 0x36 of the stock driver (picture upright). To go back to
++	 * the fbtft driver (patch 0010), use compatible "visionox,sp8110" with
++	 * buswidth = <8> and rotate = <180> instead of the solomon,* lines. */
++	display@0 {
++		compatible = "solomon,ssd1322";
++		reg = <0>;
++		spi-max-frequency = <16000000>;
++		spi-cpol;
++		spi-cpha;
++		solomon,width = <160>;
++		solomon,height = <60>;
++		solomon,col-offset = <160>;
++		solomon,com-invdir;
++		solomon,com-lrremap;
++		reset-gpios = <&tlmm 35 GPIO_ACTIVE_LOW>;
++		dc-gpios = <&tlmm 87 GPIO_ACTIVE_HIGH>;
++	};
++};
++
++/* WCNSS (Pronto) with its iris RF chip, for Bluetooth. Supplies as in the
++ * vendor DTS (and the Fairphone 3, also pm8953). The firmware is copied at
++ * boot from the stock rootfs (cloudkey firmware option); the names are the
++ * stock ones: wcnss.mdt and wlan/prima/WCNSS_qcom_wlan_nv.bin. */
++&wcnss {
++	vddpx-supply = <&pm8953_l5>;
++	status = "okay";
++};
++
++&wcnss_iris {
++	compatible = "qcom,wcn3680";
++	vddxo-supply = <&pm8953_l7>;
++	vddrfa-supply = <&pm8953_l19>;
++	vddpa-supply = <&pm8953_l9>;
++	vdddig-supply = <&pm8953_l5>;
++};
++
++&tlmm {
++	gpio-reserved-ranges = <0 4>, <135 4>;
++
++	/*
++	 * Backup-battery control, as the vendor driver drivers/misc/ext_bat.c
++	 * sets it at probe: GPIO 103 (bat-backup-en) and GPIO 104 (bat-off)
++	 * high. Held from early boot. Note: the 2.5-inch bay drive needs PoE
++	 * power; on USB-C the stock firmware reports "bad USB-C power" and the
++	 * drive does not spin up.
++	 */
++	bat-backup-hog {
++		gpio-hog;
++		gpios = <103 GPIO_ACTIVE_HIGH>, <104 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "bat-backup-en", "bat-off";
++	};
++};
+diff --git a/drivers/clk/qcom/apcs-msm8953.c b/drivers/clk/qcom/apcs-msm8953.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/clk/qcom/apcs-msm8953.c
+@@ -0,0 +1,450 @@
++// SPDX-License-Identifier: GPL-2.0-only
++#include <linux/clk-provider.h>
++#include <linux/clk.h>
++#include <linux/interconnect-clk.h>
++#include <linux/interconnect-provider.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <linux/pm_opp.h>
++#include <linux/regmap.h>
++
++#include <dt-bindings/clock/qcom,apcs-msm8953.h>
++
++#include "clk-branch.h"
++#include "clk-alpha-pll.h"
++#include "clk-regmap-mux-div.h"
++
++static bool apcs_is_sdm632;
++
++static struct regmap *apcs_get_regmap(struct device *dev, const char *name,
++				      unsigned int max_reg)
++{
++	struct regmap_config cfg = { 0 };
++	void __iomem *mem;
++
++	cfg.fast_io = true;
++	cfg.reg_bits = cfg.val_bits = 32;
++	cfg.reg_stride = 4;
++	cfg.max_register = max_reg;
++	cfg.name = name;
++
++	mem = devm_platform_ioremap_resource_byname(to_platform_device(dev), name);
++	if (IS_ERR(mem))
++		return ERR_PTR(PTR_ERR(mem));
++
++	return devm_regmap_init_mmio(dev, mem, &cfg);
++}
++
++static const u8 apcs_common_cpu_pll_regs[PLL_OFF_MAX_REGS] = {
++	[PLL_OFF_L_VAL]		= 0x08,
++	[PLL_OFF_ALPHA_VAL]	= 0x10,
++	[PLL_OFF_USER_CTL]	= 0x18,
++	[PLL_OFF_CONFIG_CTL]	= 0x20,
++	[PLL_OFF_CONFIG_CTL_U]	= 0x24,
++	[PLL_OFF_STATUS]	= 0x28,
++	[PLL_OFF_TEST_CTL]	= 0x30,
++	[PLL_OFF_TEST_CTL_U]	= 0x34,
++};
++
++static const struct alpha_pll_config apcs_common_cpu_pll_config = {
++	.l			= 39,
++	.config_ctl_val		= 0x200d4828,
++	.config_ctl_hi_val	= 0x6,
++	.test_ctl_val		= 0x1c000000,
++	.test_ctl_hi_val	= 0x4000,
++	.main_output_mask	= BIT(0),
++	.early_output_mask	= BIT(3),
++};
++
++#define USER_CTL_U_LATCH_IFACE_MASK	BIT(11)
++#define USER_CTL_U_CAL_L_MASK		GENMASK(31, 16)
++
++static const struct alpha_pll_config apcs_sdm632_cci_pll_config = {
++	.l			= 39,
++	.vco_mask		= GENMASK(21, 20),
++	.vco_val		= 2 << 20,
++	.config_ctl_val		= 0x4001055b,
++	.early_output_mask	= BIT(3),
++};
++
++static const struct pll_vco sdm632_pwr_vco = VCO(0, 614400000, 2016000000);
++static const struct pll_vco sdm632_perf_vco = VCO(0, 633600000, 2016000000);
++static const struct pll_vco sdm632_cci_vco = VCO(2, 500000000, 1000000000);
++static const struct pll_vco msm8953_vco = VCO(0, 652800000, 2208000000);
++
++static int apcs_register_pll(struct device *dev, int id, struct clk_hw **hws)
++{
++	const struct alpha_pll_config *pll_config = &apcs_common_cpu_pll_config;
++	static const struct clk_parent_data pdata = { .fw_name = "osc" };
++	struct clk_init_data init = { 0 };
++	struct clk_alpha_pll *apll;
++	struct regmap *rmap;
++
++	/* Only SDM/SDA632 has multiple APCS PLLs */
++	if (!apcs_is_sdm632)
++		id = APCS_CPU0_PLL;
++
++	if (hws[id])
++		return 0;
++
++	apll = devm_kzalloc(dev, sizeof(*apll), GFP_KERNEL);
++	if (!apll)
++		return -ENOMEM;
++
++	init.num_parents = 1;
++	init.parent_data = &pdata;
++	init.ops = &clk_alpha_pll_huayra_ops;
++
++	apll->clkr.hw.init = &init;
++	apll->flags = SUPPORTS_DYNAMIC_UPDATE;
++	/* CPU PLLs on those SoCs are clamping L value internally so they
++	 * can't be overclocked much. We would need to adjust max_freq by speed
++	 * bin here but it would only matter if we'd use dividers other than 1.
++	 */
++	apll->vco_table = apcs_is_sdm632 ? &sdm632_pwr_vco : &msm8953_vco;
++	apll->num_vco = 1;
++	apll->regs = apcs_common_cpu_pll_regs;
++
++	switch (id) {
++	case APCS_CPU0_PLL:
++		init.name = "apcs-cpu0-pll";
++		rmap = apcs_get_regmap(dev, "cpu0_pll", 0x34);
++		break;
++	case APCS_CPU4_PLL:
++		init.name = "apcs-cpu4-pll";
++		apll->vco_table = &sdm632_perf_vco;
++		rmap = apcs_get_regmap(dev, "cpu4_pll", 0x34);
++		break;
++	case APCS_CCI_PLL:
++		init.name = "apcs-cci-pll";
++		init.ops = &clk_alpha_pll_stromer_ops;
++		apll->vco_table = &sdm632_cci_vco;
++		apll->regs = clk_alpha_pll_regs[CLK_ALPHA_PLL_TYPE_DEFAULT];
++		pll_config = &apcs_sdm632_cci_pll_config;
++		rmap = apcs_get_regmap(dev, "cci_pll", 0x24);
++		break;
++	}
++
++	if (IS_ERR(rmap))
++		return PTR_ERR(rmap);
++
++	apll->clkr.regmap = rmap;
++
++	clk_alpha_pll_configure(apll, rmap, pll_config);
++
++	if (id == APCS_CCI_PLL)
++		regmap_update_bits(rmap, apll->regs[PLL_OFF_USER_CTL_U],
++				   USER_CTL_U_CAL_L_MASK | USER_CTL_U_LATCH_IFACE_MASK,
++				   FIELD_PREP(USER_CTL_U_CAL_L_MASK, pll_config->l));
++
++	hws[id] = &apll->clkr.hw;
++	if (!apcs_is_sdm632)
++		hws[APCS_CCI_PLL] = hws[APCS_CPU4_PLL] = hws[id];
++
++	return devm_clk_hw_register(dev, hws[id]);
++}
++
++enum apcs_mux_parents {
++	APCS_PLL,
++	GCC_PLL0,
++};
++
++static const u32 apcs_mux_parent_map[] = {
++	[APCS_PLL] = 5,
++	[GCC_PLL0] = 4,
++	/* [GCC_PLL2_EARLY_DIV] = 6
++	 * [APCS_PLL_POSTDIV] = 3
++	 * [GCC_PLL2] = 2,
++	 * [GCC_PLL4] = 1,
++	 * [XO] = 0,
++	 */
++};
++
++struct apcs_md_clk {
++	struct clk_regmap_mux_div md;
++	struct notifier_block pll_nb;
++	struct clk_notifier_data pll_change;
++	unsigned int apcs_pll_fixed_factor;
++};
++
++#define to_apcs_md(_hw) container_of(_hw, struct apcs_md_clk, md.clkr.hw)
++
++static struct clk_ops apcs_md_ops;
++
++static int apcs_msm8953_determine_rate(struct clk_hw *hw,
++				       struct clk_rate_request *req)
++{
++	struct apcs_md_clk *clk = to_apcs_md(hw);
++	unsigned long hdiv = clk->apcs_pll_fixed_factor;
++	/* On anything other than SDM632 CCI clock we force
++	 * APCS PLL with fixed divider
++	 */
++	if (!hdiv)
++		return clk_regmap_mux_div_ops.determine_rate(hw, req);
++
++	req->best_parent_hw = clk_hw_get_parent_by_index(hw, APCS_PLL);
++	req->best_parent_rate = clk_hw_round_rate(req->best_parent_hw,
++						  mult_frac(req->rate, hdiv, 2));
++	req->rate = mult_frac(req->best_parent_rate, 2, hdiv);
++	return 0;
++}
++
++static int apcs_pll_notifier(struct notifier_block *nb, unsigned long action,
++			     void *data)
++{
++	struct apcs_md_clk *apclk = container_of(nb, struct apcs_md_clk, pll_nb);
++
++	apclk->pll_change.old_rate = apclk->pll_change.new_rate = 0;
++
++	if (action == PRE_RATE_CHANGE && data)
++		apclk->pll_change = ((struct clk_notifier_data *) data)[0];
++
++	return NOTIFY_OK;
++}
++
++static int apcs_mux_div_notifier(struct notifier_block *nb,
++	unsigned long action, void *data)
++{
++	struct apcs_md_clk *apclk = container_of(nb, struct apcs_md_clk, md.clk_nb);
++	const struct clk_ops *ops = &clk_regmap_mux_div_ops;
++	struct clk_notifier_data *pll_nd = &apclk->pll_change;
++	struct clk_hw *hw = &apclk->md.clkr.hw;
++	struct clk_notifier_data *clk_nd = data;
++	unsigned long imd_rate, max_allowed_rate;
++
++	if (action != PRE_RATE_CHANGE ||
++	    clk_hw_get_parent_index(hw) != APCS_PLL ||
++	    pll_nd->old_rate >= pll_nd->new_rate)
++		return NOTIFY_OK;
++
++	max_allowed_rate = max(clk_nd->old_rate, clk_nd->new_rate);
++	imd_rate = ops->recalc_rate(hw, pll_nd->new_rate);
++	if (imd_rate > max_allowed_rate) {
++		ops->set_rate(hw, max_allowed_rate, pll_nd->new_rate);
++		WARN_ON(ops->recalc_rate(hw, pll_nd->new_rate) > max_allowed_rate);
++	}
++
++	return NOTIFY_OK;
++}
++
++static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws,
++				     struct regmap *rmap)
++{
++	struct clk_parent_data pdata[ARRAY_SIZE(apcs_mux_parent_map)] = {0};
++	struct clk_init_data init = {0};
++	struct clk_regmap_mux_div *md;
++	struct apcs_md_clk *apclk;
++	int ret, pll_id;
++
++	apclk = devm_kzalloc(dev, sizeof(*apclk), GFP_KERNEL);
++	if (!apclk)
++		return -ENOMEM;
++
++	apclk->pll_nb.notifier_call = apcs_pll_notifier;
++	apclk->apcs_pll_fixed_factor = 2;
++
++	md = &apclk->md;
++	md->clk_nb.notifier_call = apcs_mux_div_notifier;
++	md->clkr.regmap = rmap;
++	md->parent_map = apcs_mux_parent_map;
++	md->hid_width = 5;
++	md->src_shift = 8;
++	md->src_width = 3;
++	md->clkr.hw.init = &init;
++
++	init.num_parents = ARRAY_SIZE(pdata);
++	init.parent_data = pdata;
++	init.ops = &apcs_md_ops;
++	init.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL;
++
++	switch (id) {
++	case APCS_CPU0_CLK_SRC:
++		init.name = "apcs-cpu0-clk-src";
++		pll_id = APCS_CPU0_PLL;
++		break;
++	case APCS_CPU4_CLK_SRC:
++		init.name = "apcs-cpu4-clk-src";
++		pll_id = APCS_CPU4_PLL;
++		break;
++	case APCS_CCI_CLK_SRC:
++		init.name = "apcs-cci-clk-src";
++		pll_id = APCS_CCI_PLL;
++		apclk->apcs_pll_fixed_factor = apcs_is_sdm632 ? 0 : 5;
++		break;
++	}
++
++	ret = apcs_register_pll(dev, pll_id, hws);
++	if (ret)
++		return 0;
++
++	pdata[APCS_PLL].hw = hws[pll_id];
++	pdata[GCC_PLL0].fw_name = "gpll0";
++
++	hws[id] = &md->clkr.hw;
++
++	ret = devm_clk_hw_register(dev, hws[id]);
++	if (ret)
++		return ret;
++
++	ret = devm_clk_notifier_register(dev, hws[pll_id]->clk, &apclk->pll_nb);
++	if (ret)
++		return ret;
++
++	return devm_clk_notifier_register(dev, hws[id]->clk, &md->clk_nb);
++}
++
++static int apcs_register_clk(struct device *dev, int id, struct clk_hw **hws)
++{
++	struct clk_parent_data pdata = {0};
++	struct clk_init_data init = {0};
++	struct regmap *rmap = ERR_PTR(-EINVAL);
++	struct clk_branch *gate;
++	int ret, src_id;
++
++	gate = devm_kzalloc(dev, sizeof(*gate), GFP_KERNEL);
++	if (!gate)
++		return -ENOMEM;
++
++	init.num_parents = 1;
++	init.parent_data = &pdata;
++	init.ops = &clk_branch2_ops;
++	init.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL;
++
++	switch (id) {
++	case APCS_CPU0_CLK:
++		init.name = "apcs-cpu0-clk";
++		src_id = APCS_CPU0_CLK_SRC;
++		rmap = apcs_get_regmap(dev, "cpu0_rcg_cbr", 0x8);
++		break;
++	case APCS_CPU4_CLK:
++		init.name = "apcs-cpu4-clk";
++		src_id = APCS_CPU4_CLK_SRC;
++		rmap = apcs_get_regmap(dev, "cpu4_rcg_cbr", 0x8);
++		break;
++	case APCS_CCI_CLK:
++		init.name = "apcs-cci-clk";
++		src_id = APCS_CCI_CLK_SRC;
++		rmap = apcs_get_regmap(dev, "cci_rcg_cbr", 0x8);
++		if (!apcs_is_sdm632)
++			init.flags = CLK_IS_CRITICAL;
++		break;
++	}
++
++	if (IS_ERR(rmap))
++		return PTR_ERR(rmap);
++
++	ret = apcs_register_mux_div(dev, src_id, hws, rmap);
++	if (ret)
++		return ret;
++
++	pdata.hw = hws[src_id];
++
++	gate->halt_reg = 8;
++	gate->halt_check = BRANCH_HALT;
++	gate->clkr.enable_reg = 8;
++	gate->clkr.enable_mask = BIT(0);
++	gate->clkr.hw.init = &init;
++	gate->clkr.regmap = rmap;
++
++	hws[id] = &gate->clkr.hw;
++
++	return devm_clk_hw_register(dev, hws[id]);
++}
++
++#ifdef CONFIG_INTERCONNECT
++static void __maybe_unused apcs_msm8953_icc_deinit(void *data)
++{
++	struct icc_provider *provider = data;
++
++	icc_clk_unregister(provider);
++}
++
++static int apcs_msm8953_icc_init(struct device *dev,
++				 struct clk_hw *cci_hw)
++{
++	struct icc_clk_data data = {
++		.name = "cci_bimc",
++		.clk = devm_clk_hw_get_clk(dev, cci_hw, "cci-icc"),
++		.opp = apcs_is_sdm632,
++		.master_id = APCS_MAS_CCI,
++		.slave_id = APCS_SLV_BIMC,
++	};
++	struct icc_provider *iprov;
++	int ret;
++
++	if (data.opp) {
++		ret = devm_pm_opp_set_clkname(dev, "cci-icc");
++		if (ret)
++			return ret;
++
++		ret = devm_pm_opp_of_add_table(dev);
++		if (ret)
++			return ret;
++	}
++
++	iprov = icc_clk_register(dev, 0xcc1, 1, &data);
++	if (IS_ERR(iprov))
++		return PTR_ERR(iprov);
++
++	return devm_add_action_or_reset(dev, apcs_msm8953_icc_deinit, iprov);
++}
++
++#define apcs_icc_sync_state icc_sync_state
++#else
++#define apcs_msm8953_icc_init(dev, clk) 0
++#define apcs_icc_sync_state NULL
++#endif
++
++static int apcs_msm8953_probe(struct platform_device *pdev)
++{
++	const int clks[] = { APCS_CPU0_CLK, APCS_CPU4_CLK, APCS_CCI_CLK };
++	struct device *dev = &pdev->dev;
++	struct clk_hw_onecell_data *data;
++	int ret, i;
++
++	apcs_is_sdm632 = of_machine_is_compatible("qcom,sdm632");
++
++	apcs_md_ops = clk_regmap_mux_div_ops;
++	apcs_md_ops.determine_rate = apcs_msm8953_determine_rate;
++
++	data = devm_kzalloc(dev, struct_size(data, hws, APCS_NUM_CLOCKS),
++		       GFP_KERNEL);
++	if (!data)
++		return -ENOMEM;
++
++	data->num = APCS_NUM_CLOCKS;
++
++	for (i = 0; i < ARRAY_SIZE(clks); i++) {
++		ret = apcs_register_clk(dev, clks[i], data->hws);
++		if (ret)
++			return ret;
++	}
++
++	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get, data);
++	if (ret)
++		return ret;
++
++	return apcs_msm8953_icc_init(dev, data->hws[APCS_CCI_CLK]);
++}
++
++static const struct of_device_id apcs_msm8953_match_table[] = {
++	{ .compatible = "qcom,apcs-cc-msm8953", },
++	{},
++};
++
++static struct platform_driver apcscc_msm8953_driver = {
++	.probe = apcs_msm8953_probe,
++	.driver = {
++		.name = "qcom-apcs-cc-msm8953",
++		.of_match_table = apcs_msm8953_match_table,
++		.sync_state = apcs_icc_sync_state,
++	},
++};
++module_platform_driver(apcscc_msm8953_driver);
++
++MODULE_DEVICE_TABLE(of, apcs_msm8953_match_table);
++MODULE_AUTHOR("Vladimir Lypak <vladimir.lypak@gmail.com>");
++MODULE_LICENSE("GPL v2");
++MODULE_DESCRIPTION("Qualcomm MSM8953 APCS clock driver");
+diff --git a/drivers/pmdomain/qcom/cpr4pd.c b/drivers/pmdomain/qcom/cpr4pd.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/pmdomain/qcom/cpr4pd.c
+@@ -0,0 +1,569 @@
++/* SPDX-License-Identifier: GPL-2.0-only */
++#include <linux/bitfield.h>
++#include <linux/cpu.h>
++#include <linux/cpufreq.h>
++#include <linux/iopoll.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/nvmem-consumer.h>
++#include <linux/of_device.h>
++#include <linux/platform_device.h>
++#include <linux/pm_domain.h>
++#include <linux/pm_opp.h>
++#include <linux/pm_runtime.h>
++#include <linux/regulator/consumer.h>
++
++#define REG_APM_DLY_CNT			0xac
++#define APM_SEL_SWITCH_DLY_MASK		GENMASK(7, 0)
++#define APM_RESUME_CLK_DLY_MASK		GENMASK(15, 8)
++#define APM_HALT_CLK_DLY_MASK		GENMASK(23, 16)
++#define APM_POST_HALT_DLY_MASK		GENMASK(31, 24)
++
++#define REG_APM_MODE			0xa8
++#define APM_MODE_MASK			GENMASK(1, 0)
++#define APM_MODE_MX			0
++#define APM_MODE_APCC			2
++
++#define REG_APM_STS			0xb0
++#define APM_STS_MASK			GENMASK(4, 0)
++#define APM_STS_MX			0
++#define APM_STS_APCC			3
++
++#define NUM_FUSE_REVS			8
++#define NUM_SPEED_BINS			8
++#define NUM_CPUS			8
++#define NUM_CPUS_IN_CLUSTER		4
++
++#define CPR_NUM_REF_POINTS		4
++#define CPR_INIT_VOLTAGE_STEP_UV	10000
++#define CPR_VOLT_FLOOR_UV		500000U
++
++/*
++ * Voltage floor in uV (0: none). On some APQ8053 units the fused open-loop
++ * voltages below the APM threshold crash the CPUs (Cloud Key Gen2 Plus:
++ * 1804.8 MHz at 850 mV is stable, every lower step resets the unit). A
++ * floor at or above the APM threshold also keeps mem-acc in its
++ * high-voltage setting.
++ */
++static unsigned int min_uv;
++module_param(min_uv, uint, 0444);
++MODULE_PARM_DESC(min_uv, "lowest CPU rail voltage in uV (0: fuse values)");
++#define CPR_VOLT_CEILING_UV		1065000U
++#define CPR_FUSE_OFFSET_SIGN		BIT(5)
++#define CPR_FUSE_OFFSET_MASK		GENMASK(4, 0)
++#define CPR_PD_COUNT			2
++
++/* Can't query this from the regulator because it has multiple ranges */
++#define VREG_STEP_UV			5000
++
++#define to_cpr_pd(gpd) container_of(gpd, struct cpr_pd, pd)
++
++struct cpr_fuse_desc {
++	u8 offset, shift;
++};
++
++struct cpr_pd_info {
++	const struct cpr_fuse_desc init_volt_fuses[CPR_NUM_REF_POINTS];
++	u16 ref_pstates[CPR_NUM_REF_POINTS];
++	u16 ref_mvolts[CPR_NUM_REF_POINTS];
++	u16 ref_mv_adj_bins_mask;
++	s16 ref_mv_adj_by_rev[NUM_FUSE_REVS][CPR_NUM_REF_POINTS];
++	u16 max_pstate_override_bin_mask;
++	u16 max_pstate_override;
++};
++
++struct cpr_info {
++	/*
++	 * Array Power Mux threshold voltage. According to downstream
++	 * we should switch APM supply when APC regulator crosses
++	 * this level.
++	 */
++	u32 apm_thr_uv;
++	/*
++	 * MSM8953 and SDM632 use completely different regions and 
++	 * configuration for Memory Accelerator. It's not clear what
++	 * those registers on SDM632 do but region is located in APCS
++	 * while on MSM8953 it's in TCSR and switches supply.
++	 */
++	bool acc_use_apcs;
++	const struct cpr_pd_info *pds[CPR_PD_COUNT];
++};
++
++static const struct cpr_pd_info msm8953_pd_info = {
++	.init_volt_fuses = {{ 71, 24 }, { 71, 18 }, { 71, 12 }, { 71, 6 }},
++	.ref_pstates  = { 6528, 10368, 16896, 20160 },
++	.ref_mvolts = { 645, 720, 865, 1065 },
++	/* Bin 0 and 7 use 2208MHz for last reference point */
++	.max_pstate_override_bin_mask = BIT(0) | BIT(7),
++	.max_pstate_override = 22080,
++	/* Open-loop voltage adjustment for speed bins 0, 2, 6, 7
++	 * with fusing revisions of 1-3 */
++	.ref_mv_adj_bins_mask = BIT(0) | BIT(2) | BIT(6) | BIT(7),
++	.ref_mv_adj_by_rev = {
++		[1] = { 25, 0, 5, 40 },
++		[2] = { 25, 0, 5, 40 },
++		[3] = { 25, 0, 5, 40 },
++	},
++};
++
++static const struct cpr_info msm8953_info = {
++	.acc_use_apcs = false,
++	.apm_thr_uv = 850000,
++	.pds = { &msm8953_pd_info },
++};
++
++static const struct cpr_pd_info sdm632_pwr_pd_info = {
++	.init_volt_fuses = {{ 74, 18 }, { 71, 24 }, { 74, 6 }, { 74, 0 }},
++	.ref_pstates = { 6144, 10368, 13632, 18048 },
++	.ref_mvolts = { 645, 790, 865, 1075 },
++};
++
++static const struct cpr_pd_info sdm632_perf_pd_info = {
++	.init_volt_fuses = {{ 74, 18 }, { 71, 18 }, { 71, 12 }, { 71, 6 }},
++	.ref_pstates = { 6336, 10944, 14016, 20160 },
++	.ref_mvolts = { 645, 790, 865, 1065 },
++	/* Open-loop voltage adjustment for speed bins 0, 2, 6
++	 * with fusing revisions of 0-2 */
++	.ref_mv_adj_bins_mask = BIT(0) | BIT(2) | BIT(6),
++	.ref_mv_adj_by_rev = {
++		[0] = { 30, 0, 10, 20 },
++		[1] = { 30, 0, 10, 20 },
++		[2] = {  0, 0, 10, 20 },
++	},
++};
++
++static const struct cpr_info sdm632_info = {
++	.acc_use_apcs = true,
++	.apm_thr_uv = 875000,
++	.pds = { &sdm632_pwr_pd_info, &sdm632_perf_pd_info },
++};
++
++static const struct of_device_id soc_match_table[] = {
++	{ .compatible = "qcom,msm8953", .data = &msm8953_info },
++	{ .compatible = "qcom,sdm450", .data = &msm8953_info },
++	{ .compatible = "qcom,sdm632", .data = &sdm632_info },
++	{},
++};
++
++struct cpr_pd_data {
++	u32 pstates[CPR_NUM_REF_POINTS];
++	u32 uV[CPR_NUM_REF_POINTS];
++	u32 uV_step[CPR_NUM_REF_POINTS-1];
++};
++
++struct cpr_drv;
++struct cpr_pd {
++	struct cpr_drv *drv;
++	struct cpr_pd_data data;
++	struct generic_pm_domain pd;
++	/* Votes from PM domain consumers */
++	u32 uv, pstate;
++};
++
++struct cpr_drv {
++	const struct cpr_info *info;
++	struct generic_pm_domain *pds[CPR_PD_COUNT];
++	struct genpd_onecell_data cell_data;
++	struct notifier_block policy_nb;
++	struct regulator *vreg;
++	struct device *dev;
++	struct mutex lock;
++	/* Array Power Mux and Memory Accelerator mappings */
++	void __iomem *apm, *acc;
++	/* Active (aggregated) parameters */
++	u32 uv, pstate;
++};
++
++static void cpr_configure_mem_acc(struct cpr_drv *drv, u32 pstate)
++{
++	if (min_uv && min_uv >= drv->info->apm_thr_uv)
++		pstate = max(pstate, 10368U);
++
++	if (drv->info->acc_use_apcs) {
++		u32 regs[5] = {0};
++		int i;
++
++		if (pstate <= 9600) {
++			regs[1] = regs[4] = BIT(31);
++		} else if (pstate >= 17400) {
++			regs[1] = 1;
++			regs[3] = BIT(16);
++		}
++
++		for (i = 0; i < ARRAY_SIZE(regs); i++) {
++			writel_relaxed(regs[i], drv->acc + 4 * i);
++			mb();
++		}
++	} else {
++		u32 val = pstate < 10368;
++		writel_relaxed(val, drv->acc);
++		writel_relaxed(val, drv->acc + 4);
++		mb();
++	}
++}
++
++static void cpr_apm_init(struct cpr_drv *drv)
++{
++	u32 val = FIELD_PREP(APM_POST_HALT_DLY_MASK, 0x02)
++		| FIELD_PREP(APM_HALT_CLK_DLY_MASK, 0x11)
++		| FIELD_PREP(APM_RESUME_CLK_DLY_MASK, 0x10)
++		| FIELD_PREP(APM_SEL_SWITCH_DLY_MASK, 0x01);
++	writel_relaxed(val, drv->apm + REG_APM_DLY_CNT);
++}
++
++static int cpr_apm_switch_supply(struct cpr_drv *drv, bool high)
++{
++	u32 done_status = high ? APM_STS_APCC : APM_STS_MX;
++	u32 val = high ? APM_MODE_APCC : APM_MODE_MX;
++	int ret;
++
++	writel_relaxed(val, drv->apm + REG_APM_MODE);
++	ret = readl_relaxed_poll_timeout_atomic(drv->apm + REG_APM_STS,
++			val, (val & APM_STS_MASK) == done_status, 1, 500);
++	if (ret)
++		dev_err(drv->dev, "failed to switch APM: %d", ret);
++
++	return ret;
++}
++
++
++static u32 cpr_interpolate_uv(const struct cpr_pd_data *data, u32 pstate)
++{
++	u32 uVolt, i = 0;
++	for (;i < (CPR_NUM_REF_POINTS - 1) && pstate > data->pstates[i + 1]; i++)
++		continue;
++
++	pstate = clamp(pstate, data->pstates[i], data->pstates[i + 1]);
++	uVolt = data->uV[i] + data->uV_step[i] * (pstate - data->pstates[i]);
++	uVolt = clamp(uVolt, data->uV[i], data->uV[i + 1]);
++	uVolt = roundup(uVolt, VREG_STEP_UV);
++	return clamp(uVolt, max(CPR_VOLT_FLOOR_UV, min_uv), CPR_VOLT_CEILING_UV);
++}
++
++static int cpr_vreg_set_voltage(struct cpr_drv *drv, u32 uv)
++{
++	u32 apm_thr_uv = drv->info->apm_thr_uv;
++	int ret;
++
++	/* Switch APM when crossing its threshold voltage */
++	apm_thr_uv = clamp(apm_thr_uv, min(uv, drv->uv), max(uv, drv->uv));
++	if (apm_thr_uv == drv->info->apm_thr_uv) {
++		ret = regulator_set_voltage(drv->vreg, apm_thr_uv, apm_thr_uv);
++		if (ret)
++			return ret;
++
++		drv->uv = apm_thr_uv;
++
++		ret = cpr_apm_switch_supply(drv, uv > apm_thr_uv);
++		if (ret)
++			return ret;
++	}
++
++	ret = regulator_set_voltage(drv->vreg, uv, uv);
++	if (!ret)
++		drv->uv = uv;
++
++	return ret;
++}
++
++static int cpr_pd_set_pstate(struct generic_pm_domain *domain,
++			     unsigned int pstate)
++{
++	struct cpr_pd *cpd = to_cpr_pd(domain);
++	struct cpr_drv *drv = cpd->drv;
++	u32 pstate_aggr, uv_aggr, uv, uv_prev;
++	int ret = 0, i;
++
++	guard(mutex)(&drv->lock);
++
++	uv_prev = drv->uv;
++	pstate_aggr = pstate;
++	uv_aggr = uv = cpr_interpolate_uv(&cpd->data, pstate);
++
++	for (i = 0; i < drv->cell_data.num_domains; i ++) {
++		struct cpr_pd *other = to_cpr_pd(drv->pds[i]);
++		if (other != cpd) {
++			uv_aggr = max(other->uv, uv_aggr);
++			pstate_aggr = max(other->pstate, pstate_aggr);
++		}
++	}
++
++	if (pstate_aggr != drv->pstate || uv_aggr != uv_prev) {
++		if (uv_aggr < uv_prev)
++			cpr_configure_mem_acc(drv, pstate_aggr);
++
++		ret = cpr_vreg_set_voltage(drv, uv_aggr);
++		if (ret) {
++			dev_err(drv->dev, "failed to set voltage %u uV: %d\n", uv, ret);
++			cpr_vreg_set_voltage(drv, uv_prev);
++			if (uv_aggr < uv_prev)
++				cpr_configure_mem_acc(drv, drv->pstate);
++			return ret;
++		}
++
++		if (uv_aggr > uv_prev)
++			cpr_configure_mem_acc(drv, pstate_aggr);
++	}
++
++	drv->pstate = pstate_aggr;
++	cpd->uv = uv;
++	cpd->pstate = pstate;
++	return 0;
++}
++
++static void cpr_remove_domain(void *data)
++{
++	pm_genpd_remove((struct generic_pm_domain *) data);
++}
++
++static int cpr_apply_fuse_offset(struct nvmem_device *nvmem,
++				 const struct cpr_fuse_desc *desc,
++				 u32* value, u32 step)
++{
++	u64 fuse;
++	int ret;
++
++	ret = nvmem_device_read(nvmem, 8 * desc->offset, sizeof(fuse), &fuse);
++	if (ret < sizeof(fuse))
++		return ret < 0 ? ret : -ENODATA;
++
++	fuse >>= desc->shift;
++	if (fuse & CPR_FUSE_OFFSET_SIGN)
++		*value -= step * (fuse & CPR_FUSE_OFFSET_MASK);
++	else
++		*value += step * (fuse & CPR_FUSE_OFFSET_MASK);
++
++	return 0;
++}
++
++static int cpr_init_domain(struct cpr_drv *drv, unsigned int index)
++{
++	const struct cpr_pd_info *info = drv->info->pds[index];
++	struct device *dev = drv->dev;
++	struct nvmem_device *nvmem;
++	u32 speed_bin, fusing_rev;
++	struct cpr_pd_data *data;
++	struct cpr_pd *cpd;
++	int ret, i;
++
++	if (!info)
++		return 0;
++
++	cpd = devm_kzalloc(dev, sizeof(*cpd), GFP_KERNEL);
++	if (!cpd)
++		return -ENOMEM;
++
++	data = &cpd->data;
++	cpd->drv = drv;
++	drv->pds[index] = &cpd->pd;
++	cpd->uv = drv->uv;
++	cpd->pd.name = index ? "cpr_pd_perf" : "cpr_pd_pwr";
++	cpd->pd.set_performance_state = cpr_pd_set_pstate;
++	cpd->pd.dev.parent = dev;
++
++	ret = pm_genpd_init(&cpd->pd, NULL, false);
++	if (ret)
++		return ret;
++
++	ret = devm_add_action_or_reset(dev, cpr_remove_domain, &cpd->pd);
++	if (ret)
++		return ret;
++
++	ret = nvmem_cell_read_variable_le_u32(dev, "speed_bin", &speed_bin);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to read speed bin\n");
++
++	nvmem = devm_nvmem_device_get(dev, NULL);
++	if (IS_ERR(nvmem))
++		return dev_err_probe(dev, ret, "failed to get nvmem device\n");
++
++	ret = nvmem_cell_read_variable_le_u32(dev, "fusing_rev", &fusing_rev);
++	if (ret)
++		return dev_err_probe(dev, ret, "failed to read fusing revision\n");
++
++	if (!index)
++		dev_info(dev, "speed_bin=%d fusing_revision=%d\n",
++			 speed_bin, fusing_rev);
++
++	for (i = 0; i < CPR_NUM_REF_POINTS; i ++) {
++		u32 uVolt, pstate;
++
++		pstate = info->ref_pstates[i];
++		uVolt = info->ref_mvolts[i] * 1000;
++
++		ret = cpr_apply_fuse_offset(nvmem, &info->init_volt_fuses[i],
++					    &uVolt, CPR_INIT_VOLTAGE_STEP_UV);
++		if (ret < 0)
++			return ret;
++
++		/* Apply voltage adjustment per bin/revision */
++		if (info->ref_mv_adj_bins_mask & BIT(speed_bin))
++			uVolt += info->ref_mv_adj_by_rev[fusing_rev][i] * 1000;
++
++		data->pstates[i] = pstate;
++		data->uV[i] = uVolt;
++	}
++
++	/* We don't need nvmem device anymore */
++	devm_nvmem_device_put(dev, nvmem);
++
++	if (info->max_pstate_override_bin_mask & BIT(speed_bin))
++		data->pstates[CPR_NUM_REF_POINTS - 1] = info->max_pstate_override;
++
++	for (i = 0; i < (CPR_NUM_REF_POINTS - 1); i++) {
++		/* Ensure that voltages are in ascending order */
++		data->uV[i + 1] = max(data->uV[i + 1], data->uV[i]);
++
++		/* Pre-divide voltage for interpolation */
++		data->uV_step[i] = (data->uV[i + 1] - data->uV[i])
++				 / (data->pstates[i + 1] - data->pstates[i]);
++		dev_info(&cpd->pd.dev, "level=%5u voltage=%6u uV step=%2u uV\n",
++			 data->pstates[i], data->uV[i], data->uV_step[i]);
++	}
++
++	dev_info(&cpd->pd.dev, "level=%5u voltage=%2u uV\n",
++		 data->pstates[i], data->uV[i]);
++
++	drv->cell_data.num_domains = index + 1;
++	return 0;
++}
++
++/* We need to adjust OPP voltages on CPUs only to make energy model
++ * aware of CPU Voltages. We are doing it in this notifier because
++ * otherwise we would miss energy model initialization. Also can't do
++ * it in attach_dev because OPP table can't be created at that point.
++ */
++static int cpr_cpufreq_policy_notifier(struct notifier_block *nb,
++				       unsigned long action, void *data)
++{
++	struct cpr_drv *drv = container_of(nb, struct cpr_drv, policy_nb);
++	struct cpufreq_policy *policy = data;
++	struct dev_pm_opp *opp;
++	struct device *dev;
++	struct cpr_pd *cpd;
++	unsigned long freq;
++	unsigned cpu;
++
++	if (action != CPUFREQ_CREATE_POLICY)
++		return NOTIFY_OK;
++
++	cpu = cpumask_first(policy->related_cpus);
++	dev = get_cpu_device(cpu);
++	if (cpu >= NUM_CPUS || IS_ERR_OR_NULL(dev))
++		return NOTIFY_OK;
++
++	cpd = to_cpr_pd(drv->pds[cpu / NUM_CPUS_IN_CLUSTER]);
++	for (freq = 0, opp = dev_pm_opp_find_freq_ceil(dev, &freq);
++	     !IS_ERR_OR_NULL(opp);
++	     freq ++, opp = dev_pm_opp_find_freq_ceil(dev, &freq)) {
++		unsigned int pstate, uVolt;
++
++		pstate = dev_pm_opp_get_required_pstate(opp, 0);
++		dev_pm_opp_put(opp);
++		uVolt = cpr_interpolate_uv(&cpd->data, pstate);
++
++		dev_info(&cpd->pd.dev, "Freq=%lu Voltage=%u uV\n", freq / 1000, uVolt);
++
++		dev_pm_opp_adjust_voltage(dev, freq, uVolt, uVolt, uVolt);
++	}
++
++	return NOTIFY_OK;
++}
++
++static int cpr_probe(struct platform_device *pdev)
++{
++
++	const struct of_device_id *match;
++	struct device *dev = &pdev->dev;
++	const struct cpr_info *info;
++	const char *acc_reg_name;
++	struct device_node *np;
++	struct cpr_drv *drv;
++	int index, ret;
++
++	np = of_find_node_by_path("/");
++	if (!np)
++		return -ENOENT;
++
++	match = of_match_node(soc_match_table, np);
++	of_node_put(np);
++	if (!match)
++		return dev_err_probe(dev, -EINVAL,
++				"couldn't match SoC compatible\n");
++	drv = devm_kzalloc(dev, sizeof(*drv), GFP_KERNEL);
++	if (!drv)
++		return -ENOMEM;
++
++	dev_set_drvdata(dev, drv);
++	mutex_init(&drv->lock);
++	drv->dev = dev;
++	drv->info = info = match->data;
++	drv->policy_nb.notifier_call = cpr_cpufreq_policy_notifier;
++	drv->cell_data.domains = drv->pds;
++	drv->vreg = devm_regulator_get(drv->dev, "apc");
++	if (IS_ERR(drv->vreg))
++		return dev_err_probe(drv->dev, PTR_ERR(drv->vreg),
++				"could not get regulator\n");
++
++	drv->uv = ret = regulator_get_voltage(drv->vreg);
++	if (ret < 0)
++		return ret;
++
++	dev_info(dev, "boot time voltage: %u uV\n", drv->uv);
++
++	acc_reg_name = info->acc_use_apcs ? "apcs-mem-acc" : "tcsr-mem-acc";
++
++	drv->acc = devm_platform_ioremap_resource_byname(pdev, acc_reg_name);
++	if (IS_ERR_OR_NULL(drv->acc))
++		return dev_err_probe(drv->dev, PTR_ERR(drv->acc) ?: -ENODATA,
++				"could not map ACC memory\n");
++
++	drv->apm = devm_platform_ioremap_resource_byname(pdev, "apm");
++	if (IS_ERR_OR_NULL(drv->apm))
++		return dev_err_probe(drv->dev, PTR_ERR(drv->apm) ?: -ENODATA,
++				"could not map APM memory\n");
++
++	cpr_apm_init(drv);
++
++	for (index = 0; index < CPR_PD_COUNT; index ++) {
++		ret = cpr_init_domain(drv, index);
++		if (ret)
++			return ret;
++	}
++
++	ret = cpufreq_register_notifier(&drv->policy_nb, CPUFREQ_POLICY_NOTIFIER);
++	if (ret)
++		return dev_err_probe(drv->dev, ret,
++				"could not register cpufreq notifier\n");
++
++	return of_genpd_add_provider_onecell(dev->of_node, &drv->cell_data);
++}
++
++static void cpr_remove(struct platform_device *pdev)
++{
++	struct cpr_drv *drv = platform_get_drvdata(pdev);
++	of_genpd_del_provider(pdev->dev.of_node);
++	cpufreq_unregister_notifier(&drv->policy_nb, CPUFREQ_POLICY_NOTIFIER);
++}
++
++static const struct of_device_id cpr_match_table[] = {
++	{ .compatible = "qcom,msm8953-cpr4pd" },
++	{ }
++};
++MODULE_DEVICE_TABLE(of, cpr_match_table);
++
++static struct platform_driver cpr_driver = {
++	.driver = {
++		.name		= "qcom-cpr4pd",
++		.of_match_table = cpr_match_table,
++	},
++	.probe	= cpr_probe,
++	.remove	= cpr_remove,
++};
++module_platform_driver(cpr_driver);
++
++MODULE_DESCRIPTION("Core Power Reduction (CPR) V4 driver for MSM8953");
++MODULE_AUTHOR("Vladimir Lypak <vladimir.lypak@gmail.com>");
++MODULE_LICENSE("GPL v2");
+diff --git a/drivers/staging/fbtft/fb_sp8110.c b/drivers/staging/fbtft/fb_sp8110.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/staging/fbtft/fb_sp8110.c
+@@ -0,0 +1,135 @@
++// SPDX-License-Identifier: GPL-2.0+
++/*
++ * FB driver for the Visionox SP8110 160x60 OLED (SSD1322-class controller,
++ * 4-bit grey), the front display of the Ubiquiti UniFi Cloud Key Gen2 Plus.
++ *
++ * Written for mainline from the behaviour of the stock fbtft driver
++ * "fb_sp8110" of the vendor 3.18 kernel (its source is not in the published
++ * GPL tree): same init sequence, column window and data format.
++ */
++
++#include <linux/module.h>
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/gpio/consumer.h>
++#include <linux/delay.h>
++
++#include "fbtft.h"
++
++#define DRVNAME		"fb_sp8110"
++#define WIDTH		160
++#define HEIGHT		60
++/* The panel's first pixel column is controller column 0x28 (4 px each). */
++#define COL_OFFSET	0x28
++
++static int init_display(struct fbtft_par *par)
++{
++	if (par->info->var.xres != WIDTH || par->info->var.yres != HEIGHT)
++		return -EINVAL;
++
++	par->fbtftops.reset(par);
++
++	write_reg(par, 0xfd, 0x12);		/* command unlock */
++	write_reg(par, 0xae);			/* display off */
++	write_reg(par, 0x15, COL_OFFSET, COL_OFFSET + WIDTH / 4 - 1);
++	write_reg(par, 0x75, 0x00, HEIGHT - 1);
++	write_reg(par, 0xa1, 0x00);		/* start line */
++	write_reg(par, 0xa2, 0x00);		/* display offset */
++	write_reg(par, 0xab, 0x01);		/* internal VDD regulator */
++	write_reg(par, 0xb1, 0xf1);		/* phase length */
++	write_reg(par, 0xb3, 0x50);		/* clock divider / oscillator */
++	write_reg(par, 0xb4, 0xa0, 0xb5);	/* display enhancement A */
++	write_reg(par, 0xb5, 0x00);		/* GPIO */
++	write_reg(par, 0xb6, 0x08);		/* second precharge period */
++	write_reg(par, 0xb9);			/* default grey table */
++	write_reg(par, 0xbb, 0x1f);		/* precharge voltage */
++	write_reg(par, 0xbe, 0x01);		/* VCOMH */
++	write_reg(par, 0xc1, 0x80);		/* contrast current */
++	write_reg(par, 0xc7, 0x0a);		/* master contrast */
++	write_reg(par, 0xca, HEIGHT - 1);	/* multiplex ratio */
++	write_reg(par, 0xd1, 0xa2, 0x20);	/* display enhancement B */
++	write_reg(par, 0xa6);			/* normal display */
++	write_reg(par, 0xaf);			/* display on */
++
++	return 0;
++}
++
++static int set_var(struct fbtft_par *par)
++{
++	switch (par->info->var.rotate) {
++	case 0:
++		write_reg(par, 0xa0, 0x24, 0x01);
++		break;
++	case 180:
++		write_reg(par, 0xa0, 0x36, 0x01);
++		break;
++	default:
++		return -EINVAL;
++	}
++	return 0;
++}
++
++static void set_addr_win(struct fbtft_par *par, int xs, int ys, int xe, int ye)
++{
++	write_reg(par, 0x15, ((xs + 3) >> 2) + COL_OFFSET,
++		  ((xe + 3) >> 2) + COL_OFFSET - 1);
++	write_reg(par, 0x75, ys, ye);
++	write_reg(par, 0x5c);			/* write RAM */
++}
++
++static int blank(struct fbtft_par *par, bool on)
++{
++	write_reg(par, on ? 0xae : 0xaf);
++	return 0;
++}
++
++/* RGB565 to 4-bit grey (luma). */
++static u8 rgb565_to_g4(u16 p)
++{
++	u32 r = (p >> 11) & 0x1f, g = (p >> 5) & 0x3f, b = p & 0x1f;
++	u32 y = (299 * (r << 3) + 587 * (g << 2) + 114 * (b << 3)) / 1000;
++
++	return y >> 4;
++}
++
++/* fbtft updates whole rows; pack two pixels into one byte. */
++static int write_vmem(struct fbtft_par *par, size_t offset, size_t len)
++{
++	u16 *vmem16 = (u16 *)(par->info->screen_buffer + offset);
++	u8 *buf = par->txbuf.buf;
++	size_t pixels = len / 2, i;
++	int ret;
++
++	if (pixels / 2 > par->txbuf.len)
++		return -EINVAL;
++	for (i = 0; i + 1 < pixels; i += 2)
++		*buf++ = (rgb565_to_g4(vmem16[i]) << 4) | rgb565_to_g4(vmem16[i + 1]);
++
++	gpiod_set_value(par->gpio.dc, 1);
++	ret = par->fbtftops.write(par, par->txbuf.buf, pixels / 2);
++	if (ret < 0)
++		dev_err(par->info->device, "write failed: %d\n", ret);
++	return ret;
++}
++
++static struct fbtft_display display = {
++	.regwidth = 8,
++	.width = WIDTH,
++	.height = HEIGHT,
++	.txbuflen = WIDTH * HEIGHT / 2,
++	.fps = 20,
++	.fbtftops = {
++		.write_vmem = write_vmem,
++		.init_display = init_display,
++		.set_var = set_var,
++		.set_addr_win = set_addr_win,
++		.blank = blank,
++	},
++};
++
++FBTFT_REGISTER_DRIVER(DRVNAME, "visionox,sp8110", &display);
++
++MODULE_ALIAS("spi:" DRVNAME);
++MODULE_ALIAS("spi:sp8110");
++MODULE_DESCRIPTION("Visionox SP8110 OLED fbtft driver");
++MODULE_LICENSE("GPL");
+diff --git a/include/dt-bindings/clock/qcom,apcs-msm8953.h b/include/dt-bindings/clock/qcom,apcs-msm8953.h
+new file mode 100644
+--- /dev/null
++++ b/include/dt-bindings/clock/qcom,apcs-msm8953.h
+@@ -0,0 +1,22 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++
++#ifndef _DT_BINDINGS_CLOCK_QCOM_APCS_MSM8953_H
++#define _DT_BINDINGS_CLOCK_QCOM_APCS_MSM8953_H
++
++/* Clocks */
++#define APCS_CPU0_CLK		0
++#define APCS_CPU0_CLK_SRC	1
++#define APCS_CPU0_PLL		2
++#define APCS_CPU4_CLK		3
++#define APCS_CPU4_CLK_SRC	4
++#define APCS_CPU4_PLL		5
++#define APCS_CCI_CLK		6
++#define APCS_CCI_CLK_SRC	7
++#define APCS_CCI_PLL		8
++#define APCS_NUM_CLOCKS		9
++
++/* Interconnect nodes */
++#define APCS_MAS_CCI		0
++#define APCS_SLV_BIMC		1
++
++#endif

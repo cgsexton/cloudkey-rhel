@@ -1,0 +1,13 @@
+[Unit]
+Description=Cloud Key Venus encoder (guarded research integration)
+Requires=cloudkey-poweroff.service cloudkey-cpufreq.service
+After=cloudkey-poweroff.service cloudkey-cpufreq.service cloudkey-bluetooth-dual.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cloudkey/venus/load-venus
+RemainAfterExit=yes
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+#!/bin/sh
+# Encode the first video stream using Venus. Output dimensions are padded.
+set -eu
+if [ "$#" -lt 2 ] || [ "$#" -gt 3 ]; then
+    echo "Usage: cloudkey-encode INPUT OUTPUT [VIDEO_BITRATE]" >&2
+    echo "Video is padded to 128-pixel width and 32-pixel height alignment; audio is omitted." >&2
+    exit 2
+fi
+input=$1
+output=$2
+bitrate=${3:-6M}
+[ -c /dev/video0 ] || { echo 'Venus encoder is unavailable' >&2; exit 1; }
+[ "$(cat /sys/class/video4linux/video0/name 2>/dev/null)" = qcom-venus-encoder ] || { echo 'Unexpected /dev/video0' >&2; exit 1; }
+exec ffmpeg -hide_banner -nostdin -n -i "$input" -map 0:v:0 -an \
+    -vf 'pad=ceil(iw/128)*128:ceil(ih/32)*32:0:0:black,format=nv12' \
+    -c:v h264_v4l2m2m -b:v "$bitrate" -bf 0 "$output"

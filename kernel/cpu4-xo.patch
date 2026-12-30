@@ -1,0 +1,64 @@
+--- a/drivers/clk/qcom/apcs-msm8953.c
++++ b/drivers/clk/qcom/apcs-msm8953.c
+@@ -149,6 +149,7 @@
+ enum apcs_mux_parents {
+ 	APCS_PLL,
+ 	GCC_PLL0,
++	APCS_XO,
+ };
+ 
+ static const u32 apcs_mux_parent_map[] = {
+@@ -162,6 +163,13 @@
+ 	 */
+ };
+ 
++/* On MSM8953, firmware can leave CPU4 on oscillator selector 0. */
++static const u32 apcs_cpu4_parent_map[] = {
++	[APCS_PLL] = 5,
++	[GCC_PLL0] = 4,
++	[APCS_XO] = 0,
++};
++
+ struct apcs_md_clk {
+ 	struct clk_regmap_mux_div md;
+ 	struct notifier_block pll_nb;
+@@ -232,10 +240,11 @@
+ static int apcs_register_mux_div(struct device *dev, int id, struct clk_hw **hws,
+ 				     struct regmap *rmap)
+ {
+-	struct clk_parent_data pdata[ARRAY_SIZE(apcs_mux_parent_map)] = {0};
++	struct clk_parent_data pdata[ARRAY_SIZE(apcs_cpu4_parent_map)] = {0};
+ 	struct clk_init_data init = {0};
+ 	struct clk_regmap_mux_div *md;
+ 	struct apcs_md_clk *apclk;
++	bool cpu4_has_xo = id == APCS_CPU4_CLK_SRC && !apcs_is_sdm632;
+ 	int ret, pll_id;
+ 
+ 	apclk = devm_kzalloc(dev, sizeof(*apclk), GFP_KERNEL);
+@@ -248,13 +257,15 @@
+ 	md = &apclk->md;
+ 	md->clk_nb.notifier_call = apcs_mux_div_notifier;
+ 	md->clkr.regmap = rmap;
+-	md->parent_map = apcs_mux_parent_map;
++	md->parent_map = cpu4_has_xo ?
++		apcs_cpu4_parent_map : apcs_mux_parent_map;
+ 	md->hid_width = 5;
+ 	md->src_shift = 8;
+ 	md->src_width = 3;
+ 	md->clkr.hw.init = &init;
+ 
+-	init.num_parents = ARRAY_SIZE(pdata);
++	init.num_parents = cpu4_has_xo ?
++		ARRAY_SIZE(apcs_cpu4_parent_map) : ARRAY_SIZE(apcs_mux_parent_map);
+ 	init.parent_data = pdata;
+ 	init.ops = &apcs_md_ops;
+ 	init.flags = CLK_SET_RATE_PARENT | CLK_IS_CRITICAL;
+@@ -281,6 +292,8 @@
+ 
+ 	pdata[APCS_PLL].hw = hws[pll_id];
+ 	pdata[GCC_PLL0].fw_name = "gpll0";
++	if (cpu4_has_xo)
++		pdata[APCS_XO].fw_name = "osc";
+ 
+ 	hws[id] = &md->clkr.hw;
+ 

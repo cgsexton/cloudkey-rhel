@@ -1,0 +1,39 @@
+Subject: [RESEARCH] media: venus: add experimental MSM8953 match
+
+Bind the research resource table only for an experimental Venus build.
+This prototype is untested and must not be installed or autoloaded.
+
+diff --git a/drivers/media/platform/qcom/venus/core.c b/drivers/media/platform/qcom/venus/core.c
+--- a/drivers/media/platform/qcom/venus/core.c
++++ b/drivers/media/platform/qcom/venus/core.c
+@@ -856,10 +856,9 @@
+ };
+ 
+ /*
+- * Offline research only: no compatible is registered for this table. The
+- * first two bandwidth columns and the maximum load come from the downstream
+- * MSM8953 device tree. 10-bit bandwidth, firmware compatibility and the
+- * maximum single-session workload remain unverified.
++ * Offline research only: the experimental binding must not be deployed.
++ * Bandwidth, firmware compatibility and the maximum single-session workload
++ * remain unverified.
+  */
+ static const struct freq_tbl msm8953_research_freq_table[] = {
+ 	{ 1044480, 465000000 },
+@@ -885,7 +884,7 @@
+ 	{ 108000,  255000, 0, 0, 0 },
+ };
+ 
+-static const struct venus_resources msm8953_research_res __maybe_unused = {
++static const struct venus_resources msm8953_research_res = {
+ 	.freq_tbl = msm8953_research_freq_table,
+ 	.freq_tbl_size = ARRAY_SIZE(msm8953_research_freq_table),
+ 	.reg_tbl = msm8916_reg_preset,
+@@ -1249,6 +1248,7 @@
+ 
+ static const struct of_device_id venus_dt_match[] = {
+ 	{ .compatible = "qcom,msm8916-venus", .data = &msm8916_res, },
++	{ .compatible = "qcom,msm8953-venus", .data = &msm8953_research_res, },
+ 	{ .compatible = "qcom,msm8996-venus", .data = &msm8996_res, },
+ 	{ .compatible = "qcom,msm8998-venus", .data = &msm8998_res, },
+ 	{ .compatible = "qcom,qcm2290-venus", .data = &qcm2290_res, },

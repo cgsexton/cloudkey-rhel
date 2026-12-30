@@ -1,0 +1,12 @@
+[Unit]
+Description=Cloud Key CPU frequency scaling
+After=systemd-modules-load.service cloudkey-poweroff.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/cloudkey/cpufreq/enable-cloudkey-cpufreq
+RemainAfterExit=yes
+TimeoutStartSec=90
+
+[Install]
+WantedBy=multi-user.target

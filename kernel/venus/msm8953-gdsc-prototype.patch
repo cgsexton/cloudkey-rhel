@@ -1,0 +1,17 @@
+Subject: [RESEARCH] clk: qcom: prototype MSM8953 Venus GDSC handoff
+
+Prototype explicit software-to-hardware control for the Venus core GDSC.
+This candidate is untested and requires MSM8953 hardware review.
+
+diff --git a/drivers/clk/qcom/gcc-msm8953.c b/drivers/clk/qcom/gcc-msm8953.c
+--- a/drivers/clk/qcom/gcc-msm8953.c
++++ b/drivers/clk/qcom/gcc-msm8953.c
+@@ -3879,7 +3879,7 @@
+ 	.pd = {
+ 		.name = "venus_core0",
+ 	},
+-	.flags = HW_CTRL,
++	.flags = HW_CTRL_TRIGGER,
+ 	.pwrsts = PWRSTS_OFF_ON,
+ };
+ 
